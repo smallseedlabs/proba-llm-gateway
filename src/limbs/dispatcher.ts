@@ -411,6 +411,8 @@ export class DomainLimbExecutor implements LimbExecutor {
             ...(firstMapping?.providerAdId ? { providerAdId: firstMapping.providerAdId } : {}),
             ...(typeof result.data.deliverableAd === 'boolean' ? { deliverableAd: result.data.deliverableAd } : {}),
             ...(result.data.providerLaunch ? { providerLaunch: result.data.providerLaunch } : {}),
+            // Creates are always PAUSED on the provider (G1); say so even if an older Ads omits it.
+            providerStatus: typeof result.data.providerStatus === 'string' ? result.data.providerStatus : 'PAUSED',
           };
           const createdList = Array.isArray(ctx.domainState.createdCampaigns)
             ? (ctx.domainState.createdCampaigns as Array<Record<string, unknown>>)

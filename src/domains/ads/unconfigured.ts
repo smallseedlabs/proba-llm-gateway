@@ -1,5 +1,5 @@
 import { ToolRefusedError } from '../../errors.js';
-import type { AdsDomainAction, AdsDomainPort, AdsDomainResult } from '../../ports/ads.js';
+import type { AdsDomainAction, AdsDomainPort, AdsDomainResult, AdsValidateQuery, AdsValidateResult } from '../../ports/ads.js';
 import type { AdsPreflightQuery, AdsPreflightReport } from '../../types/preflight.js';
 
 /**
@@ -26,6 +26,10 @@ export class UnconfiguredAdsDomain implements AdsDomainPort {
           'provider billing cannot be queried; Ads domain is unconfigured. This is not a verified zero or nonzero balance',
       },
     };
+  }
+
+  async validateCampaign(_query: AdsValidateQuery): Promise<AdsValidateResult> {
+    return { ok: false, code: 'ads_unconfigured', message: 'Ads domain service is not configured (ADS_DOMAIN_URL); campaign args cannot be checked' };
   }
 
   async execute(_action: AdsDomainAction): Promise<AdsDomainResult> {

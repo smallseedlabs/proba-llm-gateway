@@ -154,8 +154,10 @@ export class CatalogPolicyEngine implements PolicyEngine {
       }
       const baseTargeting = ctx.userSuppliedInput?.targeting;
       const callTargeting = isRecord(rawArgs.targeting) ? rawArgs.targeting : undefined;
+      // The operator-approved targeting is authoritative: a call may add fields but never replaces or
+      // removes an approved one (so approved targeting cannot be narrowed between plan and launch).
       const mergedTargeting =
-        baseTargeting || callTargeting ? { ...(baseTargeting ?? {}), ...(callTargeting ?? {}) } : undefined;
+        baseTargeting || callTargeting ? { ...(callTargeting ?? {}), ...(baseTargeting ?? {}) } : undefined;
       return {
         allowed: true,
         verb,

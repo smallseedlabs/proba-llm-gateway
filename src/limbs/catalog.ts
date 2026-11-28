@@ -9,6 +9,7 @@
  * First marketing: user-provided page URL. Page generation is not allowlisted.
  */
 
+import { ADS_TARGETING_DESCRIPTION, ADS_TARGETING_SCHEMA } from './ads-contract.js';
 import type { VerbDefinition } from '../types/limbs.js';
 
 function verb(def: VerbDefinition): VerbDefinition {
@@ -296,9 +297,8 @@ export const VERB_CATALOG: readonly VerbDefinition[] = [
           description: 'Creative art-direction note (<= 2000 chars) describing the visual composition or hero image/video angle.',
         },
         targeting: {
-          type: 'object',
-          description:
-            'Your proposed targeting: communities (Reddit subreddit names, no r/ or t5_), geolocations (country codes like GB, US), interests, keywords, platforms, languages. Choose from the goal, page and research; explain each in plan.reasons.',
+          ...ADS_TARGETING_SCHEMA,
+          description: `Your proposed targeting, chosen from the goal, page and research; explain each in plan.reasons. ${ADS_TARGETING_DESCRIPTION}`,
         },
         plan: {
           type: 'object',
@@ -317,7 +317,7 @@ export const VERB_CATALOG: readonly VerbDefinition[] = [
     verb: 'create_campaign',
     name: 'ads.create_campaign',
     description:
-      'Create a Proba campaign blueprint (identity, budget, user-provided landing page, platform intent). The Ads domain maps to provider resources; this is not a raw provider pass-through.',
+      'Create a Proba campaign blueprint (identity, budget, user-provided landing page, platform intent). The Ads domain maps to provider resources; this is not a raw provider pass-through. It is always created PAUSED with a lifetime cap and an end date; nothing delivers or spends until the operator activates it.',
     parameters: {
       type: 'object',
       additionalProperties: false,
@@ -359,9 +359,8 @@ export const VERB_CATALOG: readonly VerbDefinition[] = [
           description: 'Call-to-action button matching what the landing page offers.',
         },
         targeting: {
-          type: 'object',
-          description:
-            'Optional cell-specific audience targeting (geolocations ISO-2 codes, Meta interests / ageMin / ageMax, Reddit communities / keywords, and cell hypothesis). Merged over goal approved_targeting.',
+          ...ADS_TARGETING_SCHEMA,
+          description: `Optional extra targeting. The operator-approved targeting is always applied as approved and cannot be replaced here. ${ADS_TARGETING_DESCRIPTION}`,
         },
       },
     },

@@ -8,7 +8,7 @@ import type { Clock } from '../ports/clock.js';
 import { ContextClientError, type ContextBuildOptions, type ContextPort } from '../ports/context.js';
 import type { LimbCall, LimbExecutionContext, LimbExecutor, LimbResult } from '../ports/limbs.js';
 import { LlmClientError, type LlmClient, type LlmCompleteOptions } from '../ports/llm-client.js';
-import type { AdsDomainAction, AdsDomainPort, AdsDomainResult } from '../ports/ads.js';
+import type { AdsDomainAction, AdsDomainPort, AdsDomainResult, AdsValidateQuery, AdsValidateResult } from '../ports/ads.js';
 import type { AdsBillingClaim, AdsPreflightQuery, AdsPreflightReport, LlmPricingClaim, LlmQuotaClaim } from '../types/preflight.js';
 import type { CompleteRequest, TurnResponse } from '../types/llm.js';
 import type { ContextPacket, ContextRequest } from '../protocol.js';
@@ -151,6 +151,9 @@ export class RecordingAdsDomain implements AdsDomainPort {
   readonly configured = true;
   calls: AdsDomainAction[] = [];
   preflightCalls = 0;
+  validateCalls: AdsValidateQuery[] = [];
+  /** TEST STUB: what campaign-validate answers (default: Ads accepts). */
+  validateResult: AdsValidateResult = { ok: true };
   hang?: () => Promise<void>;
   failAmbiguous = false;
   preflightDown = false;
@@ -209,6 +212,11 @@ export class RecordingAdsDomain implements AdsDomainPort {
       },
       billing: this.billing,
     };
+  }
+
+  async validateCampaign(query: AdsValidateQuery): Promise<AdsValidateResult> {
+    this.validateCalls.push(query);
+    return this.validateResult;
   }
 
   async execute(action: AdsDomainAction): Promise<AdsDomainResult> {

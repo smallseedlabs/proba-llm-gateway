@@ -72,6 +72,35 @@ export interface LoopBodyDeps {
   relay: (record: RunRecord) => Promise<void>;
 }
 
+const CONTRACT_PLATFORMS = new Set(['meta', 'reddit']);
+
+/** Runs Ads campaign-validate for a create, or for a plan card's proposed targeting. */
+export async function adsContractRefusal(
+  deps: Pick<LoopBodyDeps, 'ads'>,
+  request: Pick<HubRunRequest, 'workspaceId' | 'userId' | 'goalId'>,
+  verb: string,
+  args: Record<string, unknown>,
+  signal?: AbortSignal
+): Promise<{ code: string; message: string } | null> {
+  const base = { workspaceId: request.workspaceId, userId: request.userId, ...(request.goalId ? { goalId: request.goalId } : {}), signal };
+  if (verb === 'ads.create_campaign') {
+    const r = await deps.ads.validateCampaign({ ...base, args });
+    return r.ok ? null : { code: r.code, message: r.message };
+  }
+  if (verb === 'creative.draft_post') {
+    const targeting = args.targeting;
+    if (!targeting || typeof targeting !== 'object' || Array.isArray(targeting)) return null;
+    const plan = (args.plan && typeof args.plan === 'object' ? args.plan : {}) as Record<string, unknown>;
+    const platform = typeof plan.platform === 'string' ? plan.platform : undefined;
+    if (!platform || !CONTRACT_PLATFORMS.has(platform)) {
+      return { code: 'invalid_request', message: 'plan.platform (meta or reddit) is required when the plan proposes targeting, so the targeting can be checked against that platform' };
+    }
+    const r = await deps.ads.validateCampaign({ ...base, platform, targeting: targeting as Record<string, unknown> });
+    return r.ok ? null : { code: r.code, message: r.message };
+  }
+  return null;
+}
+
 export async function runBoundedLoop(
   deps: LoopBodyDeps,
   record: RunRecord,
@@ -517,6 +546,32 @@ async function dispatchTools(
     }
     if (existing?.state === 'ambiguous' || existing?.state === 'inflight') {
       throw new AmbiguousOutcomeError(`tool ${call.name} was dispatched and is not safe to retry`);
+    }
+
+    // Ads' own contract, checked before the operator is asked: an approval is never spent on args
+    // Ads would refuse, and approved targeting is never narrowed after the fact.
+    const contract = await adsContractRefusal(deps, request, decision.verb.name, decision.args, cancellation.signal);
+    if (contract) {
+      record.events.push(
+        gatewayAuditEvent(request, {
+          action: 'policy.denied',
+          outcome: 'denied',
+          occurredAt: deps.clock.isoNow(),
+          errorCode: contract.code,
+          errorMessage: contract.message,
+          details: { verb: call.name, code: 'ads_contract', evaluator: 'ads_campaign_validate' },
+        })
+      );
+      record.messages.push({
+        role: 'tool',
+        content: JSON.stringify({
+          ok: false,
+          code: 'ads_contract',
+          message: `Ads would not apply these arguments exactly (${contract.code}): ${contract.message} No approval was requested. Change the arguments to fit, or change the plan, then call again.`,
+        }),
+        toolCallId: call.id,
+      });
+      continue;
     }
 
     usage.assertCanCallTool();
