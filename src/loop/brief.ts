@@ -75,7 +75,7 @@ export function runBriefText(request: HubRunRequest | undefined, facts: RunBrief
     'You choose these yourself and put them on the creative.draft_post card (plan + targeting); the operator can override any of it.',
     'Invariants: match ads.create_campaign currency to the goal/workspace caps currency in context. Ads creates every campaign PAUSED with a lifetime cap and an end date; ' +
       'after a create succeeds say it was created paused and that nothing delivers or spends until it is activated; never call a paused campaign live. ' +
-      'Set lifetimeBudget = dailyBudget x the plan durationDays (7 when the plan has none). Each plan.cells entry is one campaign at exactly that platform and dailyBudget (at least 5/day); ' +
+      'Set lifetimeBudget = dailyBudget x the plan durationDays (7 when the plan has none). The operator budget is the lifetime TOTAL for the goal: plan.dailyBudget is that total divided by durationDays, split across cells; the sum of cell lifetimes must stay <= the total (never raise it to meet a platform minimum — drop a platform or propose fewer days and say so on the card). Each plan.cells entry is one campaign at exactly that platform and dailyBudget, at or above that platform minimum; ' +
       'create stage-1 cells one ads.create_campaign call at a time; stage-2 cells only when the Hub asks for that expansion. If a platform rejects its create, do not retry it with other values; keep the other cells and say which platform rejected it and why.',
     facts.planFit ?? '',
     'Metrics: come from the Hub analytics review (the analytics section of your context), not from a tool you call.',

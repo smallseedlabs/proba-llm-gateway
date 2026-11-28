@@ -172,6 +172,8 @@ export class HttpAdsDomain implements AdsDomainPort {
           verb: action.verb,
           args: action.args,
           idempotencyKey: action.idempotencyKey,
+          ...(action.goalLifetimeCap ? { goalLifetimeCap: action.goalLifetimeCap } : {}),
+          ...(action.goalDailyCap ? { goalDailyCap: action.goalDailyCap } : {}),
         }),
         signal: controller.signal,
       });

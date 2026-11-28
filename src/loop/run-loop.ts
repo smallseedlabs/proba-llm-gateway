@@ -1,6 +1,6 @@
 import { contextItemRefs } from './messages.js';
 import { DEFAULT_PLAN_RULES } from '../limbs/plan-sections.js';
-import { spendCapsBriefText } from '../limbs/plan-fit.js';
+import { hasSpendCaps, mergeSpendCaps, spendCapsBriefText } from '../limbs/plan-fit.js';
 import { randomUUID } from 'node:crypto';
 import {
   AmbiguousOutcomeError,
@@ -207,7 +207,7 @@ export async function runBoundedLoop(
       offeredTools: offeredTools(toolFilter).map((t) => t.name),
       deniedByGuardrails: Object.entries(guardrails.verbs).filter(([, mode]) => mode === 'deny').map(([name]) => name),
       ...(reviewFacts ? { review: brainReviewBrief(request, reviewFacts) } : {}),
-      planFit: spendCapsBriefText(deps.config.ads?.goalCaps, request.userSuppliedInput?.conversionTracking?.verified === true),
+      planFit: spendCapsBriefText(mergeSpendCaps(deps.config.ads?.goalCaps ?? {}, request.goalSpendCaps), request.userSuppliedInput?.conversionTracking?.verified === true),
     };
     record.messages =
       record.messages.length === 0 ? initialMessages(packet, request, brief) : refreshSystem(record.messages, packet, request, brief);
@@ -442,7 +442,7 @@ async function dispatchTools(
             creativeRules: creativeRulesFrom(deps.config.guardrails ?? NO_GUARDRAILS),
             planRules: {
               ...DEFAULT_PLAN_RULES,
-              ...(deps.config.ads?.goalCaps ? { spendCaps: deps.config.ads.goalCaps } : {}),
+              ...(hasSpendCaps(mergeSpendCaps(deps.config.ads?.goalCaps ?? {}, request.goalSpendCaps)) ? { spendCaps: mergeSpendCaps(deps.config.ads?.goalCaps ?? {}, request.goalSpendCaps) } : {}),
               conversionTrackingVerified: request.userSuppliedInput?.conversionTracking?.verified === true,
               ...(exampleRefs ? { exampleIds: exampleRefs } : {}),
             },

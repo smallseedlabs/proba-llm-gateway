@@ -1,6 +1,7 @@
 import type { GoalSpendCaps } from './plan-fit.js';
 
 /** Smallest total worth testing when no lower goal cap is configured. */
+/** Floor used only when no lifetime cap was provided. A smaller operator total is allowed. */
 export const MIN_TEST_BUDGET = 15;
 /** Smallest daily budget one cell (a platform or a variant) gets; mirrors Ads' planner. */
 export const MIN_CELL_DAILY_BUDGET = 5;
@@ -31,7 +32,7 @@ export function evaluateCampaignPlan(raw: Record<string, unknown>, maxDailyCap =
   | { ok: false; code: string; message: string } {
   const requestedTotal = Number(raw.totalBudget);
   const currency = typeof raw.currency === 'string' ? raw.currency.toUpperCase() : 'USD';
-  const durationDays = Math.min(30, Math.max(3, Math.round(Number(raw.durationDays ?? 7))));
+  const durationDays = Math.min(30, Math.max(1, Math.round(Number(raw.durationDays ?? 7))));
   const platforms = Array.isArray(raw.platforms)
     ? raw.platforms.filter((p): p is string => typeof p === 'string' && p.length > 0)
     : [];
@@ -55,12 +56,12 @@ export function evaluateCampaignPlan(raw: Record<string, unknown>, maxDailyCap =
     clamps.push({ field: 'totalBudget', requested: totalBudget, applied: spendCaps.lifetimeCap, reason: `Clamped to the goal total cap (${spendCaps.lifetimeCap})` });
     totalBudget = spendCaps.lifetimeCap;
   }
-  const minimum = Math.min(MIN_TEST_BUDGET, spendCaps.lifetimeCap ?? MIN_TEST_BUDGET);
+  const minimum = spendCaps.lifetimeCap && spendCaps.lifetimeCap > 0 ? Math.min(MIN_CELL_DAILY_BUDGET, spendCaps.lifetimeCap) : MIN_TEST_BUDGET;
   if (!Number.isFinite(totalBudget) || totalBudget < minimum) {
     return {
       ok: false,
       code: 'budget_below_minimum',
-      message: `Total budget ${totalBudget} is below minimum viable test budget (${minimum}).`,
+      message: `Total budget ${totalBudget} is below the minimum that can be allocated (${minimum}).`,
     };
   }
 

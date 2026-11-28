@@ -92,6 +92,15 @@ export const hubRunRequestSchema = z
      * Never a default marketing URL.
      */
     userSuppliedInput: userSuppliedInputSchema.optional(),
+    /** Operator lifetime total (and derived daily) for this goal; tightened against ADS_GOAL_* env caps. */
+    goalSpendCaps: z
+      .object({
+        lifetimeCap: z.number().positive(),
+        dailyCap: z.number().positive().optional(),
+        currency: z.string().length(3).optional(),
+      })
+      .strict()
+      .optional(),
   })
   .strict();
 

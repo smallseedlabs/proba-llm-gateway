@@ -59,7 +59,25 @@ export interface CheckedPlan {
 }
 
 /** Each platform cell needs at least this much per day to learn anything (mirrors Ads planner MIN_CELL_DAILY_BUDGET). */
-export const PLAN_MIN_CELL_DAILY = 5;
+/**
+ * Technical platform floors in GBP (not a marketing recommendation).
+ * Meta: GET act_/{id}/minimum_budgets, FX of $1 / $5 / $40 (Hostli snapshot, 17 Aug 2026).
+ * Reddit: Ads Get Started — daily budget must be $5 or greater (~£5 in a GBP account).
+ */
+export const PLATFORM_MIN_DAILY = {
+  meta: { impressions: 0.75, video_views: 0.75, clicks: 3.72, conversions: 29.76 },
+  reddit: { impressions: 5, video_views: 5, clicks: 5, conversions: 5 },
+} as const;
+/** Lowest Meta floor; used only as an absolute lower bound. Prefer platformMinDaily(platform, metric). */
+export const PLAN_MIN_CELL_DAILY = PLATFORM_MIN_DAILY.meta.impressions;
+
+export function platformMinDaily(platform: string, successMetric?: string): number {
+  const floors = platform === 'reddit' ? PLATFORM_MIN_DAILY.reddit : PLATFORM_MIN_DAILY.meta;
+  if (successMetric && /conversion|signup|purchase|lead/i.test(successMetric)) return floors.conversions;
+  if (successMetric && /click|ctr|cpc|landing_page_view|traffic/i.test(successMetric)) return floors.clicks;
+  if (successMetric && /video|view|impression|reach|aware/i.test(successMetric)) return floors.video_views;
+  return floors.impressions;
+}
 
 export interface PlanEvidence {
   decision: string;
@@ -169,8 +187,9 @@ export function checkPlan(raw: unknown, rules: PlanRules = DEFAULT_PLAN_RULES): 
         return { ok: false, reason: `each plan.cells entry needs platform (${SUPPORTED_PLAN_PLATFORMS.join(', ')}) and dailyBudget` };
       }
       if (cells.some((x) => x.platform === c.platform)) return { ok: false, reason: `plan.cells lists ${c.platform} twice; use one cell per platform` };
-      if (typeof c.dailyBudget !== 'number' || !Number.isFinite(c.dailyBudget) || c.dailyBudget < PLAN_MIN_CELL_DAILY - 1e-9) {
-        return { ok: false, reason: `plan.cells ${c.platform} dailyBudget must be at least ${PLAN_MIN_CELL_DAILY}/day; drop that cell or give it ${PLAN_MIN_CELL_DAILY}` };
+      const floor = platformMinDaily(c.platform, typeof raw.successMetric === 'string' ? raw.successMetric : undefined);
+      if (typeof c.dailyBudget !== 'number' || !Number.isFinite(c.dailyBudget) || c.dailyBudget < floor - 1e-9) {
+        return { ok: false, reason: `plan.cells ${c.platform} dailyBudget must be at least ${floor}/day (platform minimum for this objective); drop that cell or use fewer days so the lifetime still fits the goal total` };
       }
       if (c.stage !== undefined && c.stage !== 1 && c.stage !== 2) return { ok: false, reason: 'plan.cells stage must be 1 (launch now) or 2 (staged: launched on an approved expansion)' };
       cells.push({ platform: c.platform as SupportedPlanPlatform, dailyBudget: c.dailyBudget, ...(c.stage === 2 ? { stage: 2 as const } : {}) });
