@@ -341,12 +341,14 @@ export const VERB_CATALOG: readonly VerbDefinition[] = [
         objective: {
           type: 'string',
           enum: ['OUTCOME_TRAFFIC', 'OUTCOME_AWARENESS', 'OUTCOME_ENGAGEMENT', 'OUTCOME_LEADS', 'OUTCOME_SALES'],
-          description: 'Campaign objective chosen for the goal (e.g. OUTCOME_TRAFFIC or OUTCOME_AWARENESS).',
+          description:
+            'Campaign objective chosen for the goal (e.g. OUTCOME_TRAFFIC for a landing page or product, OUTCOME_ENGAGEMENT for views of an existing Reel, OUTCOME_AWARENESS for reach/impressions).',
         },
         optimizationGoal: {
           type: 'string',
-          enum: ['LINK_CLICKS', 'LANDING_PAGE_VIEWS', 'IMPRESSIONS', 'REACH', 'OFFSITE_CONVERSIONS'],
-          description: 'Delivery optimization goal matching the goal and tracking readiness.',
+          enum: ['LINK_CLICKS', 'LANDING_PAGE_VIEWS', 'IMPRESSIONS', 'REACH', 'OFFSITE_CONVERSIONS', 'THRUPLAY', 'POST_ENGAGEMENT'],
+          description:
+            'Delivery optimization goal matching the goal and tracking readiness. When the operator is promoting an existing post or Reel, the asset decides: Reel views = OUTCOME_ENGAGEMENT + THRUPLAY, reach/impressions = OUTCOME_AWARENESS + REACH or IMPRESSIONS, post engagement = OUTCOME_ENGAGEMENT + POST_ENGAGEMENT.',
         },
         billingEvent: {
           type: 'string',

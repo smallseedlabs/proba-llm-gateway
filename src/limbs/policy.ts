@@ -5,6 +5,8 @@
  */
 
 import type { PolicyContext, PolicyDecision, PolicyEngine } from '../ports/policy.js';
+import { approvedCreativeSchema, type UserSuppliedInput } from '../types/research.js';
+import type { VerbDefinition } from '../types/limbs.js';
 import { normalizeLandingPageUrl } from '../research/input.js';
 import { verbByName } from './catalog.js';
 import { checkCreativeDraft } from './creative-draft.js';
@@ -147,6 +149,14 @@ export class CatalogPolicyEngine implements PolicyEngine {
           reason: CREATIVE_MISSING_REASON,
         };
       }
+      if (creative.type === 'EXISTING_POST') {
+        const parsed = approvedCreativeSchema.safeParse(creative);
+        if (!parsed.success || parsed.data.type !== 'EXISTING_POST') {
+          return { allowed: false, code: 'user_input', reason: 'the existing post to promote is malformed' };
+        }
+        const base = ctx.userSuppliedInput?.targeting;
+        return promoteExistingPost(verb, rawArgs, userUrl, parsed.data, isRecord(base) ? base : undefined);
+      }
       const imageUrl = typeof creative.mediaUrl === 'string' ? normalizeLandingPageUrl(creative.mediaUrl) : undefined;
       if (creative.type === 'IMAGE' && !imageUrl) {
         return { allowed: false, code: 'user_input', reason: 'creative.mediaUrl must be a public https URL supplied by the operator' };
@@ -191,3 +201,65 @@ export class CatalogPolicyEngine implements PolicyEngine {
  */
 export const CREATIVE_MISSING_REASON =
   'ads.create_campaign needs approved post copy and none is saved for this goal. Draft it with creative.draft_post (from the goal, page and accepted research); the operator approves or edits the draft, which saves it, then call ads.create_campaign again. The operator can also save their own copy in Campaigns. Approved copy is never bypassed.';
+
+type ExistingPostCreative = Extract<NonNullable<UserSuppliedInput['creative']>, { type: 'EXISTING_POST' }>;
+
+/** Objective -> goals that fit an existing asset (mirrors ad-domain src/domain/promotion.ts). */
+const EXISTING_POST_GOALS: Record<'reel' | 'post', Record<string, readonly string[]>> = {
+  reel: { OUTCOME_ENGAGEMENT: ['THRUPLAY'], OUTCOME_AWARENESS: ['REACH', 'IMPRESSIONS'] },
+  post: { OUTCOME_ENGAGEMENT: ['POST_ENGAGEMENT'], OUTCOME_AWARENESS: ['REACH', 'IMPRESSIONS'] },
+};
+
+/**
+ * Promote an existing post/Reel: the asset decides objective and goal. The model may pick
+ * between the fitting options (views vs reach); anything else it proposes is dropped so the Ads
+ * domain applies the asset's default (video views for a Reel). It never changes the budget.
+ */
+function promoteExistingPost(
+  verb: VerbDefinition,
+  rawArgs: Record<string, unknown>,
+  userUrl: string,
+  creative: ExistingPostCreative,
+  baseTargeting: Record<string, unknown> | undefined
+): PolicyDecision {
+  if (creative.permalink !== undefined) {
+    const link = normalizeLandingPageUrl(creative.permalink);
+    let host = '';
+    try {
+      host = link ? new URL(link).hostname : '';
+    } catch {
+      host = '';
+    }
+    if (!link || !/^(www\.)?instagram\.com$/.test(host)) {
+      return { allowed: false, code: 'user_input', reason: 'creative.permalink must be the operator\'s own https://www.instagram.com/... link' };
+    }
+  }
+  if (rawArgs.platform !== undefined && rawArgs.platform !== 'meta') {
+    return { allowed: false, code: 'user_input', reason: 'an existing Instagram/Facebook post is promoted on platform meta' };
+  }
+  const table = EXISTING_POST_GOALS[creative.format === 'reel' ? 'reel' : 'post'];
+  const { objective, optimizationGoal, billingEvent, ctaType, ...rest } = rawArgs;
+  void billingEvent;
+  void ctaType;
+  const keepObjective = typeof objective === 'string' && objective in table ? objective : undefined;
+  const keepGoal =
+    keepObjective && typeof optimizationGoal === 'string' && table[keepObjective]!.includes(optimizationGoal)
+      ? optimizationGoal
+      : undefined;
+  const callTargeting = isRecord(rawArgs.targeting) ? rawArgs.targeting : undefined;
+  const mergedTargeting =
+    baseTargeting || callTargeting ? { ...(baseTargeting ?? {}), ...(callTargeting ?? {}) } : undefined;
+  return {
+    allowed: true,
+    verb,
+    args: {
+      ...rest,
+      platform: 'meta',
+      landingPageUrl: userUrl,
+      creative: { ...creative },
+      ...(keepObjective ? { objective: keepObjective } : {}),
+      ...(keepGoal ? { optimizationGoal: keepGoal } : {}),
+      ...(mergedTargeting ? { targeting: mergedTargeting } : {}),
+    },
+  };
+}

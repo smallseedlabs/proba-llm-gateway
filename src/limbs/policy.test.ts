@@ -186,4 +186,54 @@ describe('limb policy and domain executor', () => {
       args: { query: 'organic tea ads', maxResults: 5 },
     });
   });
+
+  describe('promote an existing post or Reel (operator-supplied asset)', () => {
+    const reelUrl = 'https://www.instagram.com/reel/DAbc123xyz/';
+    const reelCtx = {
+      ...ctx,
+      userSuppliedInput: {
+        landingPageUrl: reelUrl,
+        creative: { type: 'EXISTING_POST' as const, network: 'instagram' as const, format: 'reel' as const, permalink: reelUrl },
+        targeting: { geolocations: ['GB'] },
+      },
+    };
+    const reelArgs = { name: 'Reel views', landingPageUrl: reelUrl, dailyBudget: 3, currency: 'GBP', platform: 'meta' };
+
+    it('injects the operator Reel and keeps a fitting objective/goal; the budget is untouched', () => {
+      const out = policy.evaluate('ads.create_campaign', { ...reelArgs, objective: 'OUTCOME_ENGAGEMENT', optimizationGoal: 'THRUPLAY' }, reelCtx);
+      expect(out).toMatchObject({
+        allowed: true,
+        args: {
+          platform: 'meta',
+          dailyBudget: 3,
+          currency: 'GBP',
+          objective: 'OUTCOME_ENGAGEMENT',
+          optimizationGoal: 'THRUPLAY',
+          creative: { type: 'EXISTING_POST', network: 'instagram', format: 'reel', permalink: reelUrl },
+          targeting: { geolocations: ['GB'] },
+        },
+      });
+    });
+
+    it('drops an objective/goal that does not fit the asset, so Ads applies the asset default (views)', () => {
+      const out = policy.evaluate('ads.create_campaign', { ...reelArgs, objective: 'OUTCOME_TRAFFIC', optimizationGoal: 'LINK_CLICKS', ctaType: 'LEARN_MORE' }, reelCtx);
+      expect(out.allowed).toBe(true);
+      if (!out.allowed) return;
+      expect(out.args.objective).toBeUndefined();
+      expect(out.args.optimizationGoal).toBeUndefined();
+      expect(out.args.ctaType).toBeUndefined();
+    });
+
+    it('refuses a non-Instagram link and a non-Meta platform', () => {
+      const badLink = { ...reelCtx, userSuppliedInput: { ...reelCtx.userSuppliedInput, creative: { ...reelCtx.userSuppliedInput.creative, permalink: 'https://evil.example/reel/x/' } } };
+      expect(policy.evaluate('ads.create_campaign', reelArgs, badLink)).toMatchObject({ allowed: false, code: 'user_input' });
+      expect(policy.evaluate('ads.create_campaign', { ...reelArgs, platform: 'reddit' }, reelCtx)).toMatchObject({ allowed: false, code: 'user_input' });
+    });
+
+    it('the model still cannot author the creative itself', () => {
+      expect(
+        policy.evaluate('ads.create_campaign', { ...reelArgs, creative: { type: 'EXISTING_POST', network: 'instagram', mediaId: '17900000000000042' } }, reelCtx)
+      ).toMatchObject({ allowed: false, code: 'schema' });
+    });
+  });
 });

@@ -98,6 +98,22 @@ export const approvedCreativeSchema = z.union([
       visualBrief: z.string().min(1).max(2000).optional(),
     })
     .strict(),
+  /**
+   * Promote something the operator already published (Instagram Reel/post, Facebook Page post).
+   * Ads boosts the original; nothing is drafted, uploaded or published. The link/id is the
+   * operator's own input, never model-authored.
+   */
+  z
+    .object({
+      type: z.literal('EXISTING_POST'),
+      network: z.enum(['instagram', 'facebook']),
+      format: z.enum(['reel', 'post']).optional(),
+      permalink: z.string().min(1).max(2048).optional(),
+      mediaId: z.string().regex(/^\d{5,32}$/).optional(),
+      instagramUserId: z.string().regex(/^\d{5,32}$/).optional(),
+      postId: z.string().regex(/^\d{5,32}_\d{5,32}$/).optional(),
+    })
+    .strict(),
 ]);
 export type ApprovedCreative = z.infer<typeof approvedCreativeSchema>;
 
