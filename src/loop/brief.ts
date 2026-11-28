@@ -40,7 +40,8 @@ function creativeLine(request: HubRunRequest | undefined): string {
   }
   return (
     'Ad creative: none saved yet. Draft it with creative.draft_post from the goal, the operator page and the accepted research; ' +
-    'propose a plan across the connected platforms: one plan.cells entry per connected platform the destination suits, each at least 5/day, while the budget allows (a lower budget means fewer cells; say why in plan.reasons.platforms). ' +
+    'choose which connected platforms to roll out on (all or a subset; this is your decision): weigh destination fit, each platform\'s ad policy, budget per cell (each plan.cells entry needs at least 5/day) and the audience; ' +
+    'put one plan.cells entry per platform you choose and always explain the choice, including any connected platform you left out, in plan.reasons.platforms (the operator sees it on the card). ' +
     'The operator approves or edits the draft card, which saves it on the goal (goals.approved_creative). ads.create_campaign is blocked until approved creative exists.'
   );
 }
