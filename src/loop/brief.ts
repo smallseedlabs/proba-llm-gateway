@@ -40,7 +40,8 @@ function creativeLine(request: HubRunRequest | undefined): string {
   }
   return (
     'Ad creative: none saved yet. Draft it with creative.draft_post from the goal, the operator page and the accepted research; ' +
-    'propose a plan for the connected platform(s) matching the operator goal (only target multiple platforms if the operator requested multi-platform spend). ' +
+    'choose which connected platforms to roll out on (all or a subset; this is your decision): weigh destination fit, each platform\'s ad policy, budget per cell (each plan.cells entry needs at least 5/day) and the audience; ' +
+    'put one plan.cells entry per platform you choose and always explain the choice, including any connected platform you left out, in plan.reasons.platforms (the operator sees it on the card). ' +
     'The operator approves or edits the draft card, which saves it on the goal (goals.approved_creative). ads.create_campaign is blocked until approved creative exists.'
   );
 }
@@ -71,7 +72,8 @@ export function runBriefText(request: HubRunRequest | undefined, facts: RunBrief
       'when promoting external links on social feeds, make the offer and destination clear in both headline/body and ctaType. ' +
       'When calling ads.create_campaign, match the goal/workspace cap currency (e.g. GBP, USD, EUR) from context rather than guessing USD. ' +
       'Ads creates every campaign PAUSED with a lifetime cap and an end date. After a create succeeds, say it was created paused on the platform and that nothing delivers or spends until the operator activates it; never call a paused campaign live or running.',
-      'On ads.create_campaign set lifetimeBudget = dailyBudget x the plan durationDays (7 when the plan has none), so the launch runs exactly as long as the approved plan card said.',
+      'On ads.create_campaign set lifetimeBudget = dailyBudget x the plan durationDays (7 when the plan has none), so the launch runs exactly as long as the approved plan card said. ' +
+      'When the plan has cells, create one campaign per cell, one ads.create_campaign call at a time: platform and dailyBudget exactly as that cell, same landing page and currency. If a platform rejects its create (for example a destination it does not accept), do not retry it with other values: leave that cell out, keep the other cells, and say which platform was rejected and why.',
     facts.planFit ?? '',
     'Metrics: come from the Hub analytics review (the analytics section of your context), not from a tool you call.',
     facts.review ? `[review]\n${facts.review}` : '',

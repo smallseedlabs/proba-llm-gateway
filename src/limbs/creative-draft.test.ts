@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { checkCreativeDraft, DEFAULT_CREATIVE_RULES } from './creative-draft.js';
+import { DEFAULT_PLAN_RULES as DEFAULT_PLAN_RULES_FOR_TEST } from './plan-sections.js';
 import { creativeRulesFrom, loadGuardrails, NO_GUARDRAILS } from '../guardrails/guardrails.js';
 import { testConfig } from '../testing/config.js';
 
@@ -151,5 +152,31 @@ describe('plan card sections (targeting + defaults)', () => {
       base
     );
     expect(res.ok).toBe(true);
+  });
+});
+
+describe('multi-platform plan cells', () => {
+  const cells = [{ platform: 'meta', dailyBudget: 5 }, { platform: 'reddit', dailyBudget: 5 }];
+  it('accepts one cell per platform, each >= 5/day, summing to dailyBudget', () => {
+    const r = checkCreativeDraft({ ...ok, plan: { platform: 'meta', successMetric: 'clicks', dailyBudget: 10, cells } }, base);
+    expect(r).toMatchObject({ ok: true, draft: { plan: { dailyBudget: 10, cells } } });
+    // dailyBudget defaults to the cell total
+    expect(checkCreativeDraft({ ...ok, plan: { platform: 'meta', successMetric: 'clicks', cells } }, base)).toMatchObject({ ok: true, draft: { plan: { dailyBudget: 10 } } });
+  });
+  it('refuses a duplicate platform, a cell under 5/day, a sum that is not the total, and a primary platform outside the cells', () => {
+    const plan = { platform: 'meta', successMetric: 'clicks' };
+    expect(checkCreativeDraft({ ...ok, plan: { ...plan, cells: [cells[0], cells[0]] } }, base).ok).toBe(false);
+    expect(checkCreativeDraft({ ...ok, plan: { ...plan, cells: [cells[0], { platform: 'reddit', dailyBudget: 3 }] } }, base).ok).toBe(false);
+    expect(checkCreativeDraft({ ...ok, plan: { ...plan, dailyBudget: 12, cells } }, base).ok).toBe(false);
+    expect(checkCreativeDraft({ ...ok, plan: { ...plan, cells: [{ platform: 'reddit', dailyBudget: 5 }] } }, base).ok).toBe(false);
+  });
+  it('caps apply to the total across cells', () => {
+    const planRules = { ...DEFAULT_PLAN_RULES_FOR_TEST, spendCaps: { dailyCap: 8 } };
+    const r = checkCreativeDraft({ ...ok, plan: { platform: 'meta', successMetric: 'clicks', dailyBudget: 10, cells } }, { ...base, planRules });
+    expect(r).toMatchObject({ ok: false, reason: expect.stringContaining('above the daily cap 8') });
+  });
+  it('a Reddit cell on an Instagram destination is allowed (the platform decides; a rejection pauses only that cell)', () => {
+    const ig = { ...base, userLandingPageUrl: 'https://www.instagram.com/reel/abc/' };
+    expect(checkCreativeDraft({ ...ok, plan: { platform: 'meta', successMetric: 'clicks', cells } }, ig).ok).toBe(true);
   });
 });
