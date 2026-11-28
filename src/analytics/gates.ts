@@ -84,13 +84,51 @@ export function staleDecisionGate(last: AnalyticsDecisionRecord | undefined, asO
   return undefined;
 }
 
-export function proposalBoundsGate(input: {
-  intent: 'report' | 'propose_pause' | 'propose_cap';
+/**
+ * A rebalance raise moves budget the goal already holds to a winning cell. Never above the Hub ceiling
+ * (goal daily cap minus siblings), never above maxProposalDailyBudget, and at most +maxProposalIncreasePct
+ * per step. Ads re-checks the goal ledger (daily + lifetime) on execution; this gate grants nothing.
+ */
+function raiseBoundsGate(input: {
   dailyBudget?: number;
   currentDailyBudget?: number;
+  rebalanceCeiling?: number;
+  config: AnalyticsEvaluatorConfig;
+}): GateFailure | undefined {
+  const { dailyBudget, currentDailyBudget, rebalanceCeiling, config } = input;
+  if (dailyBudget === undefined || !Number.isFinite(dailyBudget) || dailyBudget <= 0) {
+    return { code: 'proposal_bounds', message: 'propose_raise requires a positive dailyBudget' };
+  }
+  if (currentDailyBudget === undefined || !(currentDailyBudget > 0)) {
+    return { code: 'proposal_bounds', message: 'propose_raise requires currentDailyBudget; unknown current is not treated as zero' };
+  }
+  if (dailyBudget <= currentDailyBudget) return { code: 'proposal_bounds', message: 'propose_raise must increase dailyBudget; use propose_cap to lower it' };
+  if (rebalanceCeiling === undefined || !(rebalanceCeiling > 0)) {
+    return { code: 'proposal_bounds', message: 'propose_raise requires rebalanceCeiling (goal daily cap minus the other cells); none means no raise' };
+  }
+  if (dailyBudget > rebalanceCeiling + 1e-9) {
+    return { code: 'proposal_bounds', message: `proposed dailyBudget ${dailyBudget} is above the goal headroom ${rebalanceCeiling}` };
+  }
+  if (config.maxProposalDailyBudget !== null && dailyBudget > config.maxProposalDailyBudget) {
+    return { code: 'proposal_bounds', message: `proposed dailyBudget ${dailyBudget} exceeds maxProposalDailyBudget ${config.maxProposalDailyBudget}` };
+  }
+  const maxUp = config.maxProposalIncreasePct ?? 1;
+  if ((dailyBudget - currentDailyBudget) / currentDailyBudget > maxUp + 1e-9) {
+    return { code: 'proposal_bounds', message: `proposed increase exceeds maxProposalIncreasePct ${(maxUp * 100).toFixed(0)}%` };
+  }
+  return undefined;
+}
+
+export function proposalBoundsGate(input: {
+  intent: 'report' | 'propose_pause' | 'propose_cap' | 'propose_raise';
+  dailyBudget?: number;
+  currentDailyBudget?: number;
+  /** Hub-computed headroom for this campaign: goal daily cap minus its siblings' daily budgets. */
+  rebalanceCeiling?: number;
   config: AnalyticsEvaluatorConfig;
 }): GateFailure | undefined {
   if (input.intent === 'report' || input.intent === 'propose_pause') return undefined;
+  if (input.intent === 'propose_raise') return raiseBoundsGate(input);
   if (input.dailyBudget === undefined || !Number.isFinite(input.dailyBudget) || input.dailyBudget <= 0) {
     return { code: 'proposal_bounds', message: 'propose_cap requires a positive dailyBudget; missing is unknown, not zero' };
   }

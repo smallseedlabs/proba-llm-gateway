@@ -91,6 +91,7 @@ export function evaluateAnalytics(input: EvaluateAnalyticsInput): AnalyticsEvalu
     intent: scope.reviewIntent,
     dailyBudget: scope.dailyBudget,
     currentDailyBudget: scope.currentDailyBudget,
+    rebalanceCeiling: scope.rebalanceCeiling,
     config: input.config,
   });
   if (bounds) return fail(input, scope, snapshots, bounds.code, bounds.message, 'blocked');

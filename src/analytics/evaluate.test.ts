@@ -161,4 +161,24 @@ describe('analytics evaluator (deterministic, no spend)', () => {
     expect(result.grantsSpend).toBe(false);
     expect(result.proposal).toMatchObject({ dryRun: true, verb: 'ads.update_campaign' });
   });
+
+  describe('rebalance raise (propose_raise)', () => {
+    const run = (payload: Record<string, unknown>, key: string, cfg: AnalyticsEvaluatorConfig = config) => {
+      const now = new Date();
+      return evaluateAnalytics({ request: req({ reviewIntent: 'propose_raise', ...payload }), packet: fakeAnalyticsPacket({ asOf: now.toISOString() }), now, config: cfg, idempotencyKey: key });
+    };
+    it('proposes a dry-run update inside the goal headroom and grants no spend', () => {
+      const r = run({ dailyBudget: 7, currentDailyBudget: 5, rebalanceCeiling: 7, currency: 'GBP' }, '21212121-2121-4212-8212-212121212121');
+      expect(r.outcome).toBe('dry_run_proposal');
+      expect(r.grantsSpend).toBe(false);
+      expect(r.proposal).toMatchObject({ verb: 'ads.update_campaign', args: { dailyBudget: 7 } });
+    });
+    it('refuses a raise with no ceiling, above the ceiling, a non-increase, or more than the per-step increase', () => {
+      expect(run({ dailyBudget: 7, currentDailyBudget: 5 }, '31313131-3131-4313-8313-313131313131').gate?.code).toBe('proposal_bounds');
+      expect(run({ dailyBudget: 8, currentDailyBudget: 5, rebalanceCeiling: 7 }, '41414141-4141-4414-8414-414141414141').gate?.code).toBe('proposal_bounds');
+      expect(run({ dailyBudget: 5, currentDailyBudget: 5, rebalanceCeiling: 7 }, '51515151-5151-4515-8515-515151515151').gate?.code).toBe('proposal_bounds');
+      expect(run({ dailyBudget: 11, currentDailyBudget: 5, rebalanceCeiling: 20 }, '61616161-6161-4616-8616-616161616161').gate?.code).toBe('proposal_bounds');
+      expect(run({ dailyBudget: 7, currentDailyBudget: 5, rebalanceCeiling: 10 }, '71717171-7171-4717-8717-717171717171', { ...config, maxProposalIncreasePct: 0.2 }).gate?.code).toBe('proposal_bounds');
+    });
+  });
 });
