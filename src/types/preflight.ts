@@ -169,6 +169,8 @@ export type CapabilityNeed = z.infer<typeof capabilityNeedSchema>;
 
 export interface AdsPreflightQuery {
   workspaceId: string;
+  /** Sent as x-trace-id so Ads audits its provider calls under the run's trace. */
+  traceId?: string;
   userId: string;
   goalId?: string;
   verb?: string;

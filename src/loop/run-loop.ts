@@ -77,12 +77,12 @@ const CONTRACT_PLATFORMS = new Set(['meta', 'reddit']);
 /** Runs Ads campaign-validate for a create, or for a plan card's proposed targeting. */
 export async function adsContractRefusal(
   deps: Pick<LoopBodyDeps, 'ads'>,
-  request: Pick<HubRunRequest, 'workspaceId' | 'userId' | 'goalId'>,
+  request: Pick<HubRunRequest, 'workspaceId' | 'userId' | 'goalId'> & { traceId?: string },
   verb: string,
   args: Record<string, unknown>,
   signal?: AbortSignal
 ): Promise<{ code: string; message: string } | null> {
-  const base = { workspaceId: request.workspaceId, userId: request.userId, ...(request.goalId ? { goalId: request.goalId } : {}), signal };
+  const base = { workspaceId: request.workspaceId, userId: request.userId, ...(request.goalId ? { goalId: request.goalId } : {}), ...(request.traceId ? { traceId: request.traceId } : {}), signal };
   if (verb === 'ads.create_campaign') {
     const r = await deps.ads.validateCampaign({ ...base, args });
     return r.ok ? null : { code: r.code, message: r.message };

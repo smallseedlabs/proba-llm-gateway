@@ -56,6 +56,7 @@ export class HttpAdsDomain implements AdsDomainPort {
           authorization: `Bearer ${token}`,
           'content-type': 'application/json',
           accept: 'application/json',
+          ...(query.traceId ? { 'x-trace-id': query.traceId } : {}),
         },
         body: JSON.stringify({
           workspaceId: query.workspaceId,
@@ -103,7 +104,12 @@ export class HttpAdsDomain implements AdsDomainPort {
     try {
       const response = await this.fetchImpl(`${this.baseUrl}${ADS_VALIDATE_PATH}`, {
         method: 'POST',
-        headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json', accept: 'application/json' },
+        headers: {
+          authorization: `Bearer ${token}`,
+          'content-type': 'application/json',
+          accept: 'application/json',
+          ...(query.traceId ? { 'x-trace-id': query.traceId } : {}),
+        },
         body: JSON.stringify({
           workspaceId: query.workspaceId,
           userId: query.userId,
