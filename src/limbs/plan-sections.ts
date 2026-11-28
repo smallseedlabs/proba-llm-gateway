@@ -45,8 +45,13 @@ export interface CheckedPlan {
   durationDays?: number;
   /** Daily budget the plan runs at (goal currency); required when spend caps are configured. */
   dailyBudget?: number;
+  /** One test cell per platform; their daily budgets sum to dailyBudget. Absent = one cell on platform. */
+  cells?: Array<{ platform: SupportedPlanPlatform; dailyBudget: number }>;
   reasons: Record<string, string>;
 }
+
+/** Each platform cell needs at least this much per day to learn anything (mirrors Ads planner MIN_CELL_DAILY_BUDGET). */
+export const PLAN_MIN_CELL_DAILY = 5;
 
 function isRecord(v: unknown): v is Record<string, unknown> {
   return typeof v === 'object' && v !== null && !Array.isArray(v);
@@ -102,7 +107,7 @@ export function checkTargeting(raw: unknown, rules: PlanRules = DEFAULT_PLAN_RUL
 export function checkPlan(raw: unknown, rules: PlanRules = DEFAULT_PLAN_RULES): { ok: true; plan?: CheckedPlan } | { ok: false; reason: string } {
   if (raw === undefined) return { ok: true };
   if (!isRecord(raw)) return { ok: false, reason: 'plan must be an object' };
-  const allowed = new Set(['platform', 'successMetric', 'successTarget', 'durationDays', 'dailyBudget', 'reasons']);
+  const allowed = new Set(['platform', 'successMetric', 'successTarget', 'durationDays', 'dailyBudget', 'cells', 'reasons']);
   for (const k of Object.keys(raw)) if (!allowed.has(k)) return { ok: false, reason: `plan.${k} is not supported` };
   const platform = raw.platform ?? 'reddit';
   if (typeof platform !== 'string' || !(SUPPORTED_PLAN_PLATFORMS as readonly string[]).includes(platform)) {
@@ -138,6 +143,31 @@ export function checkPlan(raw: unknown, rules: PlanRules = DEFAULT_PLAN_RULES): 
     }
     dailyBudget = raw.dailyBudget;
   }
+  let cells: CheckedPlan['cells'];
+  if (raw.cells !== undefined) {
+    if (!Array.isArray(raw.cells) || raw.cells.length < 1 || raw.cells.length > 4) {
+      return { ok: false, reason: 'plan.cells must list 1-4 {platform, dailyBudget} cells, one per platform' };
+    }
+    cells = [];
+    for (const c of raw.cells) {
+      if (!isRecord(c) || typeof c.platform !== 'string' || !(SUPPORTED_PLAN_PLATFORMS as readonly string[]).includes(c.platform)) {
+        return { ok: false, reason: `each plan.cells entry needs platform (${SUPPORTED_PLAN_PLATFORMS.join(', ')}) and dailyBudget` };
+      }
+      if (cells.some((x) => x.platform === c.platform)) return { ok: false, reason: `plan.cells lists ${c.platform} twice; use one cell per platform` };
+      if (typeof c.dailyBudget !== 'number' || !Number.isFinite(c.dailyBudget) || c.dailyBudget < PLAN_MIN_CELL_DAILY - 1e-9) {
+        return { ok: false, reason: `plan.cells ${c.platform} dailyBudget must be at least ${PLAN_MIN_CELL_DAILY}/day; drop that cell or give it ${PLAN_MIN_CELL_DAILY}` };
+      }
+      cells.push({ platform: c.platform as SupportedPlanPlatform, dailyBudget: c.dailyBudget });
+    }
+    const sum = Number(cells.reduce((a, c) => a + c.dailyBudget, 0).toFixed(2));
+    if (dailyBudget === undefined) dailyBudget = sum;
+    if (Math.abs(sum - dailyBudget) > 0.005) {
+      return { ok: false, reason: `plan.cells daily budgets sum to ${sum} but plan.dailyBudget is ${dailyBudget}; make dailyBudget the total of the cells` };
+    }
+    if (!cells.some((c) => c.platform === typedPlatform)) {
+      return { ok: false, reason: 'plan.platform must be one of the plan.cells platforms (the primary cell)' };
+    }
+  }
   if (hasSpendCaps(rules.spendCaps)) {
     const caps = rules.spendCaps;
     if (dailyBudget === undefined) {
@@ -164,7 +194,7 @@ export function checkPlan(raw: unknown, rules: PlanRules = DEFAULT_PLAN_RULES): 
       if (typeof v === 'string' && v.trim()) reasons[k.slice(0, 40)] = v.trim().slice(0, 300);
     }
   }
-  return { ok: true, plan: { platform: typedPlatform, successMetric: raw.successMetric as SuccessMetric, ...(successTarget ? { successTarget } : {}), ...(durationDays ? { durationDays } : {}), ...(dailyBudget ? { dailyBudget } : {}), reasons } };
+  return { ok: true, plan: { platform: typedPlatform, successMetric: raw.successMetric as SuccessMetric, ...(successTarget ? { successTarget } : {}), ...(durationDays ? { durationDays } : {}), ...(dailyBudget ? { dailyBudget } : {}), ...(cells && cells.length > 1 ? { cells } : {}), reasons } };
 }
 
 function capsText(caps: GoalSpendCaps): string {
