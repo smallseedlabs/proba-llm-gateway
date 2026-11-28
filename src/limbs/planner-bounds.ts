@@ -1,3 +1,8 @@
+import type { GoalSpendCaps } from './plan-fit.js';
+
+/** Smallest total worth testing when no lower goal cap is configured. */
+export const MIN_TEST_BUDGET = 30;
+
 export interface PlannerBoundsClamp {
   field: string;
   requested: unknown;
@@ -19,10 +24,10 @@ export interface PlannerBoundsPlan {
   clamps: PlannerBoundsClamp[];
 }
 
-export function evaluateCampaignPlan(raw: Record<string, unknown>, maxDailyCap = 500):
+export function evaluateCampaignPlan(raw: Record<string, unknown>, maxDailyCap = 500, spendCaps: GoalSpendCaps = {}):
   | { ok: true; plan: PlannerBoundsPlan }
   | { ok: false; code: string; message: string } {
-  const totalBudget = Number(raw.totalBudget);
+  const requestedTotal = Number(raw.totalBudget);
   const currency = typeof raw.currency === 'string' ? raw.currency.toUpperCase() : 'USD';
   const durationDays = Math.min(30, Math.max(3, Math.round(Number(raw.durationDays ?? 7))));
   const platforms = Array.isArray(raw.platforms)
@@ -41,15 +46,22 @@ export function evaluateCampaignPlan(raw: Record<string, unknown>, maxDailyCap =
   if (platforms.length === 0) {
     return { ok: false, code: 'missing_platform', message: 'At least one platform is required.' };
   }
-  if (!Number.isFinite(totalBudget) || totalBudget < 30) {
+  const clamps: PlannerBoundsClamp[] = [];
+  // Plan inside the per-goal caps Ads enforces at launch, so an accepted plan is one Ads will accept.
+  let totalBudget = requestedTotal;
+  if (spendCaps.lifetimeCap && Number.isFinite(totalBudget) && totalBudget > spendCaps.lifetimeCap) {
+    clamps.push({ field: 'totalBudget', requested: totalBudget, applied: spendCaps.lifetimeCap, reason: `Clamped to the goal total cap (${spendCaps.lifetimeCap})` });
+    totalBudget = spendCaps.lifetimeCap;
+  }
+  const minimum = Math.min(MIN_TEST_BUDGET, spendCaps.lifetimeCap ?? MIN_TEST_BUDGET);
+  if (!Number.isFinite(totalBudget) || totalBudget < minimum) {
     return {
       ok: false,
       code: 'budget_below_minimum',
-      message: `Total budget ${totalBudget} is below minimum viable test budget (30).`,
+      message: `Total budget ${totalBudget} is below minimum viable test budget (${minimum}).`,
     };
   }
 
-  const clamps: PlannerBoundsClamp[] = [];
   let effectivePlatforms = [...platforms];
   if (effectivePlatforms.length > 1 && totalBudget < 100) {
     clamps.push({
@@ -80,6 +92,15 @@ export function evaluateCampaignPlan(raw: Record<string, unknown>, maxDailyCap =
       ? raw.requestedDailyBudget
       : Number((totalBudget / durationDays).toFixed(2));
   let dailyBudget = reqDaily;
+  if (spendCaps.dailyCap && dailyBudget > spendCaps.dailyCap) {
+    clamps.push({ field: 'dailyBudget', requested: dailyBudget, applied: spendCaps.dailyCap, reason: `Clamped to the goal daily cap (${spendCaps.dailyCap})` });
+    dailyBudget = spendCaps.dailyCap;
+  }
+  if (dailyBudget * durationDays > totalBudget + 1e-9) {
+    const fitted = Number((totalBudget / durationDays).toFixed(2));
+    clamps.push({ field: 'dailyBudget', requested: dailyBudget, applied: fitted, reason: `dailyBudget x ${durationDays} days must fit the total (${totalBudget})` });
+    dailyBudget = fitted;
+  }
   if (dailyBudget > maxDailyCap) {
     clamps.push({
       field: 'dailyBudget',

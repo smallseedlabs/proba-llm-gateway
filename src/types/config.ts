@@ -1,3 +1,4 @@
+import type { GoalSpendCaps } from '../limbs/plan-fit.js';
 import type { Guardrails } from '../guardrails/guardrails.js';
 export const GATEWAY_SERVICE_NAME = 'gateway';
 
@@ -111,6 +112,8 @@ export interface AdsDomainConfig {
    */
   billingRequirement: 'billing_eligibility' | 'exact_balance';
   preflightFreshnessMs: number;
+  /** Per-goal spend caps (ADS_GOAL_DAILY_CAP / ADS_GOAL_LIFETIME_CAP) the brain must plan inside. */
+  goalCaps?: GoalSpendCaps;
 }
 
 export interface ContextClientConfig {

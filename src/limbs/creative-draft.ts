@@ -60,6 +60,8 @@ export interface CheckedDraft {
   landingPageUrl: string;
   /** Validated image from the operator's landing page (accepted img-* research source). */
   imageUrl?: string;
+  /** Where the image that will be sent comes from, so the card and rationale name the real one. */
+  imageSource?: 'landing_page' | 'generated';
   /** Optional HTTPS video URL for Meta/Reddit video ads. */
   videoUrl?: string;
   /** Call-to-action button for visual/Meta/Reddit ads. */
@@ -117,6 +119,13 @@ const CLAIM_PATTERNS: readonly RegExp[] = [
   /\b\d[\d,.]*\s*\+?\s*(?:k\s+)?(?:customers|users|people|buyers|reviews|downloads|members|teams|companies|sold)\b/i,
   /\b(?:best|fastest|cheapest|lowest|highest|leading|top-rated|award-winning|most popular|world's|proven|certified|official)\b/i,
 ];
+
+/** Rationale text that promises an image the draft does not carry yet ("will generate a vertical cover"). */
+const PROMISED_IMAGE = /\b(?:will|i'll|i will|going to|plan to|then)\s+(?:also\s+)?(?:generate|create|make|design|produce|render)\b[^.]{0,80}\b(?:image|cover|visual|thumbnail|photo|picture|artwork|graphic)s?\b/i;
+
+export function promisesNewImage(text: string): boolean {
+  return PROMISED_IMAGE.test(text);
+}
 
 export function hasClaimLanguage(text: string): boolean {
   return CLAIM_PATTERNS.some((re) => re.test(text));
@@ -284,6 +293,16 @@ export function checkCreativeDraft(raw: Record<string, unknown>, input: DraftChe
     };
   }
   const rationale = typeof raw.rationale === 'string' && raw.rationale.trim() ? raw.rationale.trim().slice(0, 1000) : undefined;
+  const imageSource: CheckedDraft['imageSource'] = imageUrl ? (isTrustedMediaHost(imageUrl) ? 'generated' : 'landing_page') : undefined;
+  if (rationale && promisesNewImage(rationale) && imageSource !== 'generated') {
+    return {
+      ok: false,
+      code: 'creative_invalid',
+      reason: imageUrl
+        ? `the rationale says a new image will be generated, but the draft sends ${imageUrl} (from the landing page); either call creative.generate_media and pass its URL as imageUrl, or describe the image actually used`
+        : 'the rationale says a new image will be generated, but the draft has no generated image; call creative.generate_media and pass its URL as imageUrl, or drop that claim',
+    };
+  }
   let videoUrlRaw: string | undefined;
   if (raw.videoUrl !== undefined && typeof raw.videoUrl === 'string' && raw.videoUrl.trim()) {
     const candidateVideo = normalizeLandingPageUrl(raw.videoUrl.trim());
@@ -311,6 +330,7 @@ export function checkCreativeDraft(raw: Record<string, unknown>, input: DraftChe
       body,
       landingPageUrl: userUrl,
       ...(imageUrl ? { imageUrl } : {}),
+      ...(imageSource ? { imageSource } : {}),
       ...(videoUrlRaw ? { videoUrl: videoUrlRaw } : {}),
       ...(ctaType ? { ctaType } : {}),
       ...(visualBrief ? { visualBrief } : {}),

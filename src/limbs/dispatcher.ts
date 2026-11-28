@@ -18,6 +18,7 @@ import type { ResearchArtifact } from '../types/research.js';
 import { checkArtifact } from '../checker/index.js';
 import { evaluateSpendGate, type PaidActionJustification } from '../spend-gate/index.js';
 import { GoalCostLedger } from '../usage/goal-cost-cap.js';
+import type { GoalSpendCaps } from './plan-fit.js';
 import { evaluateCampaignPlan, validateAgainstPlannerBounds, type PlannerBoundsPlan } from './planner-bounds.js';
 
 export class DomainLimbExecutor implements LimbExecutor {
@@ -28,7 +29,8 @@ export class DomainLimbExecutor implements LimbExecutor {
 
   constructor(
     private readonly ads: AdsDomainPort,
-    private readonly research?: ResearchRuntime
+    private readonly research?: ResearchRuntime,
+    private readonly spendCaps: GoalSpendCaps = {}
   ) {}
 
   async execute(call: LimbCall, ctx: LimbExecutionContext): Promise<LimbResult> {
@@ -304,7 +306,7 @@ export class DomainLimbExecutor implements LimbExecutor {
       };
     }
     if (call.verb.name === 'ads.plan') {
-      const planned = evaluateCampaignPlan(call.args);
+      const planned = evaluateCampaignPlan(call.args, undefined, this.spendCaps);
       if (!planned.ok) {
         return { ok: false, code: planned.code, message: planned.message };
       }

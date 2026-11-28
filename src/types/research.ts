@@ -110,6 +110,8 @@ export const userSuppliedInputSchema = z
     targeting: z.record(z.string(), z.unknown()).optional(),
     /** Workspace ad platforms currently connected (e.g. ['reddit', 'meta']). */
     connectedPlatforms: z.array(z.string().min(1).max(32)).max(16).optional(),
+    /** Set by Hub only when the destination has verified conversion tracking; absent means not verified. */
+    conversionTracking: z.object({ verified: z.boolean() }).strict().optional(),
   })
   .strict();
 export type UserSuppliedInput = z.infer<typeof userSuppliedInputSchema>;

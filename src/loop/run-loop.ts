@@ -1,3 +1,5 @@
+import { DEFAULT_PLAN_RULES } from '../limbs/plan-sections.js';
+import { spendCapsBriefText } from '../limbs/plan-fit.js';
 import { randomUUID } from 'node:crypto';
 import {
   AmbiguousOutcomeError,
@@ -175,6 +177,7 @@ export async function runBoundedLoop(
       offeredTools: offeredTools(toolFilter).map((t) => t.name),
       deniedByGuardrails: Object.entries(guardrails.verbs).filter(([, mode]) => mode === 'deny').map(([name]) => name),
       ...(reviewFacts ? { review: brainReviewBrief(request, reviewFacts) } : {}),
+      planFit: spendCapsBriefText(deps.config.ads?.goalCaps, request.userSuppliedInput?.conversionTracking?.verified === true),
     };
     record.messages =
       record.messages.length === 0 ? initialMessages(packet, request, brief) : refreshSystem(record.messages, packet, request, brief);
@@ -406,6 +409,11 @@ async function dispatchTools(
         ? {
             acceptedResearch: await acceptedResearchFor(deps, request),
             creativeRules: creativeRulesFrom(deps.config.guardrails ?? NO_GUARDRAILS),
+            planRules: {
+              ...DEFAULT_PLAN_RULES,
+              ...(deps.config.ads?.goalCaps ? { spendCaps: deps.config.ads.goalCaps } : {}),
+              conversionTrackingVerified: request.userSuppliedInput?.conversionTracking?.verified === true,
+            },
           }
         : {}),
     });

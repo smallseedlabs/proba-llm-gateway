@@ -1,3 +1,4 @@
+import type { PlanRules } from '../limbs/plan-sections.js';
 /**
  * Schema, permission and allowlist checks. Separated from provider adapters.
  * A deny here is final: the executor must not be called.
@@ -22,6 +23,8 @@ export interface PolicyContext {
   };
   /** Effective creative rules after operator guardrails (tighten-only). */
   creativeRules?: CreativeRules;
+  /** Plan rules for creative.draft_post: spend caps and whether the destination's conversions are measurable. */
+  planRules?: PlanRules;
 }
 
 export type PolicyDecision =
