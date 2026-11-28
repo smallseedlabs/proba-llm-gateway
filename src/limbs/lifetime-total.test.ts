@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { mergeSpendCaps, spendCapsBriefText } from './plan-fit.js';
-import { checkPlan, DEFAULT_PLAN_RULES, platformMinDaily } from './plan-sections.js';
+import { checkPlan, DEFAULT_PLAN_RULES } from './plan-sections.js';
 import { evaluateCampaignPlan } from './planner-bounds.js';
 
 describe('operator budget is the lifetime total', () => {
@@ -19,20 +19,19 @@ describe('operator budget is the lifetime total', () => {
     if (!over.ok) expect(over.reason).toMatch(/daily cap 1.42|total cap 10/);
   });
 
-  it('a £10 total can fund 2 days of Meta clicks at the £3.72 floor, but not 7 days of Reddit at £5/day', () => {
-    const caps = mergeSpendCaps({ lifetimeCap: 70 }, { lifetimeCap: 10, dailyCap: 5 });
-    const ok = checkPlan(
-      { platform: 'meta', successMetric: 'clicks', durationDays: 2, dailyBudget: 3.72, cells: [{ platform: 'meta', dailyBudget: 3.72 }], confidence: 'low' },
+  it('a £10 total may include a Reddit cell at a share of the derived daily (no invented £5 floor)', () => {
+    const caps = mergeSpendCaps({ lifetimeCap: 70 }, { lifetimeCap: 10, dailyCap: 1.42 });
+    const reddit = checkPlan(
+      { platform: 'reddit', successMetric: 'clicks', durationDays: 7, dailyBudget: 1.42, cells: [{ platform: 'reddit', dailyBudget: 1.42 }], confidence: 'low' },
       { ...DEFAULT_PLAN_RULES, spendCaps: caps }
     );
-    expect(ok.ok).toBe(true);
-    const reddit = checkPlan(
+    expect(reddit.ok).toBe(true);
+    const over = checkPlan(
       { platform: 'reddit', successMetric: 'clicks', durationDays: 7, dailyBudget: 5, cells: [{ platform: 'reddit', dailyBudget: 5 }], confidence: 'low' },
       { ...DEFAULT_PLAN_RULES, spendCaps: caps }
     );
-    expect(reddit.ok).toBe(false);
-    expect(platformMinDaily('reddit', 'clicks')).toBe(5);
-    expect(platformMinDaily('meta', 'clicks')).toBe(3.72);
+    expect(over.ok).toBe(false);
+    if (!over.ok) expect(over.reason).toMatch(/daily cap 1.42|total cap 10/);
   });
 
   it('the brief says the operator budget is the lifetime total', () => {
