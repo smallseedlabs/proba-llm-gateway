@@ -141,6 +141,7 @@ describe('isolated HTTP integration smoke', () => {
           },
         };
       }
+      if (method === 'POST' && url === '/v1/campaign-validate') return { status: 200, body: { ok: true, platform: 'reddit', providerTargeting: {} } };
       if (method !== 'POST' || url !== '/v1/campaign-actions') return { status: 404, body: { error: 'not_found' } };
       adsCalls.push(body);
       const action = body as { verb: string; args: Record<string, unknown> };

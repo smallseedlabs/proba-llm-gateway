@@ -9,13 +9,14 @@
  */
 
 import { ToolRefusedError } from '../../errors.js';
-import type { AdsDomainAction, AdsDomainPort, AdsDomainResult } from '../../ports/ads.js';
+import type { AdsDomainAction, AdsDomainPort, AdsDomainResult, AdsValidateQuery, AdsValidateResult } from '../../ports/ads.js';
 import type { LlmServiceTokenSigner } from '../../ports/token-signer.js';
 import { assertAllowedBaseUrl, trimBaseUrl } from '../../http/allowlist.js';
 import { adsPreflightReportSchema, type AdsPreflightQuery, type AdsPreflightReport } from '../../types/preflight.js';
 
 export const ADS_ACTION_PATH = '/v1/campaign-actions';
 export const ADS_PREFLIGHT_PATH = '/v1/preflight';
+export const ADS_VALIDATE_PATH = '/v1/campaign-validate';
 
 export interface HttpAdsDomainOptions {
   baseUrl: string;
@@ -87,6 +88,55 @@ export class HttpAdsDomain implements AdsDomainPort {
         new Date().toISOString(),
         err instanceof Error ? err.message : 'Ads domain preflight unreachable'
       );
+    } finally {
+      clearTimeout(timer);
+      query.signal?.removeEventListener('abort', onOuter);
+    }
+  }
+
+  async validateCampaign(query: AdsValidateQuery): Promise<AdsValidateResult> {
+    const token = await this.signer.mint();
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), this.timeoutMs);
+    const onOuter = () => controller.abort();
+    query.signal?.addEventListener('abort', onOuter, { once: true });
+    try {
+      const response = await this.fetchImpl(`${this.baseUrl}${ADS_VALIDATE_PATH}`, {
+        method: 'POST',
+        headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json', accept: 'application/json' },
+        body: JSON.stringify({
+          workspaceId: query.workspaceId,
+          userId: query.userId,
+          ...(query.goalId ? { goalId: query.goalId } : {}),
+          ...(query.args ? { args: query.args } : {}),
+          ...(query.platform ? { platform: query.platform } : {}),
+          ...(query.targeting ? { targeting: query.targeting } : {}),
+        }),
+        signal: controller.signal,
+      });
+      const body = (await response.json().catch(() => undefined)) as
+        | { ok?: unknown; providerTargeting?: unknown; error?: unknown; message?: unknown }
+        | undefined;
+      if (response.ok && body?.ok === true) {
+        return {
+          ok: true,
+          ...(body.providerTargeting && typeof body.providerTargeting === 'object'
+            ? { providerTargeting: body.providerTargeting as Record<string, unknown> }
+            : {}),
+        };
+      }
+      return {
+        ok: false,
+        code: typeof body?.error === 'string' ? body.error : `http_${response.status}`,
+        message:
+          typeof body?.message === 'string'
+            ? body.message
+            : response.status === 404
+              ? 'Ads domain has no /v1/campaign-validate; campaign args cannot be checked before approval'
+              : `Ads domain campaign-validate returned HTTP ${response.status}`,
+      };
+    } catch (err) {
+      return { ok: false, code: 'ads_unreachable', message: err instanceof Error ? err.message : 'Ads domain unreachable' };
     } finally {
       clearTimeout(timer);
       query.signal?.removeEventListener('abort', onOuter);

@@ -42,6 +42,23 @@ export type AdsDomainResult =
     }
   | { ok: false; code: string; message: string };
 
+/** Read-only contract check: would Ads apply these create args / this targeting exactly? */
+export interface AdsValidateQuery {
+  workspaceId: string;
+  userId: string;
+  goalId?: string;
+  /** Full ads.create_campaign args (as they would be sent), or… */
+  args?: Record<string, unknown>;
+  /** …just a platform + targeting (a plan card's proposed audience). */
+  platform?: string;
+  targeting?: Record<string, unknown>;
+  signal?: AbortSignal;
+}
+
+export type AdsValidateResult =
+  | { ok: true; providerTargeting?: Record<string, unknown> }
+  | { ok: false; code: string; message: string };
+
 export interface AdsDomainPort {
   readonly name: string;
   /** False when ADS_DOMAIN_URL is unset — executor must fail closed. */
@@ -52,4 +69,10 @@ export interface AdsDomainPort {
    * Health/config is not a verified balance. Test doubles only in tests.
    */
   preflight(query: AdsPreflightQuery): Promise<AdsPreflightReport>;
+  /**
+   * Ads' own create parser + platform targeting rules + provider lookups, with no writes.
+   * Run before asking the operator, so an approval is never spent on args Ads would refuse or narrow.
+   * Unreachable / unsupported must return ok:false (fail closed), never ok:true.
+   */
+  validateCampaign(query: AdsValidateQuery): Promise<AdsValidateResult>;
 }

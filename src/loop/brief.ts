@@ -69,7 +69,8 @@ export function runBriefText(request: HubRunRequest | undefined, facts: RunBrief
       'use research img-* sources first when relevant and only call creative.generate_media if research returned no usable image; ' +
       'match ctaType to intent (WATCH_NOW/LEARN_MORE for Reels/content, SIGN_UP/GET_QUOTE for SaaS/lead-gen, SHOP_NOW for ecommerce); ' +
       'when promoting external links on social feeds, make the offer and destination clear in both headline/body and ctaType. ' +
-      'When calling ads.create_campaign, match the goal/workspace cap currency (e.g. GBP, USD, EUR) from context rather than guessing USD.',
+      'When calling ads.create_campaign, match the goal/workspace cap currency (e.g. GBP, USD, EUR) from context rather than guessing USD. ' +
+      'Ads creates every campaign PAUSED with a lifetime cap and an end date. After a create succeeds, say it was created paused on the platform and that nothing delivers or spends until the operator activates it; never call a paused campaign live or running.',
     facts.planFit ?? '',
     'Metrics: come from the Hub analytics review (the analytics section of your context), not from a tool you call.',
     facts.review ? `[review]\n${facts.review}` : '',

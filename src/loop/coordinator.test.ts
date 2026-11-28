@@ -225,25 +225,40 @@ describe('loop coordinator', () => {
     expect(ads.calls[0]?.args.providerCampaignId).toBeUndefined();
   });
 
-  it('fails closed when the Ads domain is unconfigured', async () => {
-    const llm = new ScriptedLlmClient([testToolTurn('ads.create_campaign', createArgs)]);
+  it('fails closed when the Ads domain is unconfigured: the create is refused before any approval is asked', async () => {
+    const llm = new ScriptedLlmClient([testToolTurn('ads.create_campaign', createArgs), testTurn()]);
     const { coordinator: loop, researchStore } = coordinator({
       llm,
       ads: new UnconfiguredAdsDomain(),
     });
     await seedAcceptedResearch(researchStore);
     const first = await loop.start(landingReq({ idempotencyKey: 'cccccccc-cccc-4ccc-8ccc-cccccccccccc' }), testCaller());
-    const askId = (first.needs?.[0] as { askId: string }).askId;
-    const done = await loop.start(
-      landingReq({
-        idempotencyKey: 'cccccccc-cccc-4ccc-8ccc-cccccccccccc',
-        resume: { askId, choice: 'approve' },
-      }),
-      testCaller()
-    );
-    expect(done.status).toBe('blocked');
-    expect(done.error?.code).toBe('preflight_blocked');
-    expect(done.error?.message).toMatch(/ADS_DOMAIN_URL|not ready|not configured/);
+    expect(first.status).not.toBe('awaiting_approval');
+    expect((first.needs ?? []).some((n) => (n as { type?: string }).type === 'approval')).toBe(false);
+  });
+
+  it('one approval per launch: args Ads would refuse go back to the brain, the corrected call is what the operator approves', async () => {
+    const ads = new RecordingAdsDomain();
+    const bad = { ...createArgs, targeting: { geolocations: ['GB'], languages: ['en'] } };
+    const good = { ...createArgs, targeting: { geolocations: ['GB'], languages: ['EN'] } };
+    let validations = 0;
+    ads.validateCampaign = async (q) => {
+      ads.validateCalls.push(q);
+      validations += 1;
+      const langs = (q.args?.targeting as { languages?: string[] } | undefined)?.languages ?? [];
+      return langs.every((l) => l === l.toUpperCase()) ? { ok: true } : { ok: false, code: 'invalid_request', message: 'languages must be uppercase' };
+    };
+    const llm = new ScriptedLlmClient([testToolTurn('ads.create_campaign', bad), testToolTurn('ads.create_campaign', good)]);
+    const { coordinator: loop, researchStore } = coordinator({ llm, ads });
+    await seedAcceptedResearch(researchStore);
+    const first = await loop.start(landingReq({ idempotencyKey: 'abababab-abab-4bab-8bab-abababababab' }), testCaller());
+    expect(first.status).toBe('awaiting_approval');
+    const approvals = (first.needs ?? []).filter((n) => (n as { type?: string }).type === 'approval');
+    expect(approvals).toHaveLength(1);
+    expect(validations).toBe(2);
+    expect(ads.calls).toHaveLength(0);
+    const asked = (first.outputs ?? []).find((o) => (o as { type?: string }).type === 'tool_call') as { parameters?: { targeting?: unknown } } | undefined;
+    expect(asked?.parameters?.targeting).toMatchObject({ languages: ['EN'] });
   });
 
   it('blocks the first paid LLM call when a USD ceiling is set and pricing is unknown', async () => {
