@@ -180,3 +180,29 @@ describe('multi-platform plan cells', () => {
     expect(checkCreativeDraft({ ...ok, plan: { platform: 'meta', successMetric: 'clicks', cells } }, ig).ok).toBe(true);
   });
 });
+
+describe('plan grounding (evidence + confidence)', () => {
+  const plan = { platform: 'meta', successMetric: 'clicks' };
+  it('keeps evidence that cites accepted research or context examples, and confidence', () => {
+    const r = checkCreativeDraft(
+      { ...ok, plan: { ...plan, confidence: 'medium', evidence: [{ decision: 'platforms', source: 'research', ref: 'f1', note: 'audience on Meta' }, { decision: 'budget', source: 'example', ref: 'memory:m1' }] } },
+      { ...base, planRules: { ...DEFAULT_PLAN_RULES_FOR_TEST, exampleIds: ['memory:m1'] } }
+    );
+    expect(r).toMatchObject({ ok: true, draft: { plan: { confidence: 'medium', evidence: [{ ref: 'f1' }, { ref: 'memory:m1' }] } } });
+  });
+  it('refuses evidence that cites research that is not accepted or an example not in context', () => {
+    expect(checkCreativeDraft({ ...ok, plan: { ...plan, evidence: [{ decision: 'platforms', source: 'research', ref: 'nope' }] } }, base).ok).toBe(false);
+    expect(
+      checkCreativeDraft({ ...ok, plan: { ...plan, evidence: [{ decision: 'platforms', source: 'example', ref: 'memory:x' }] } }, { ...base, planRules: { ...DEFAULT_PLAN_RULES_FOR_TEST, exampleIds: [] } }).ok
+    ).toBe(false);
+  });
+  it('a plan with no evidence must say its confidence is low (and defaults to low)', () => {
+    expect(checkCreativeDraft({ ...ok, plan: { ...plan, confidence: 'high' } }, base).ok).toBe(false);
+    expect(checkCreativeDraft({ ...ok, plan }, base)).toMatchObject({ ok: true, draft: { plan: { confidence: 'low' } } });
+  });
+  it('staged cells: stage 2 allowed, the primary platform must launch now', () => {
+    const cells = [{ platform: 'meta', dailyBudget: 5 }, { platform: 'reddit', dailyBudget: 5, stage: 2 }];
+    expect(checkCreativeDraft({ ...ok, plan: { ...plan, cells } }, base)).toMatchObject({ ok: true, draft: { plan: { cells } } });
+    expect(checkCreativeDraft({ ...ok, plan: { ...plan, platform: 'reddit', cells } }, base).ok).toBe(false);
+  });
+});

@@ -1,3 +1,4 @@
+import { contextItemRefs } from './messages.js';
 import { DEFAULT_PLAN_RULES } from '../limbs/plan-sections.js';
 import { spendCapsBriefText } from '../limbs/plan-fit.js';
 import { randomUUID } from 'node:crypto';
@@ -221,7 +222,7 @@ export async function runBoundedLoop(
     }
     if (turn.finishReason === 'tool_calls' && turn.message.toolCalls?.length) {
       try {
-        await dispatchTools(deps, record, request, turn.message.toolCalls, cancellation, usage, turn.message);
+        await dispatchTools(deps, record, request, turn.message.toolCalls, cancellation, usage, turn.message, packet ? contextItemRefs(packet) : []);
       } catch (err) {
         if (err instanceof PreflightBlockedError) {
           return blockedSnapshot(deps, record, err.needs as CapabilityNeed[]);
@@ -391,7 +392,8 @@ async function dispatchTools(
   toolCalls: LlmToolCall[],
   cancellation: Cancellation,
   usage: RunUsageLedger,
-  assistant?: TurnResponse['message']
+  assistant?: TurnResponse['message'],
+  exampleRefs?: string[]
 ): Promise<void> {
   if (assistant) {
     record.messages.push({
@@ -442,6 +444,7 @@ async function dispatchTools(
               ...DEFAULT_PLAN_RULES,
               ...(deps.config.ads?.goalCaps ? { spendCaps: deps.config.ads.goalCaps } : {}),
               conversionTrackingVerified: request.userSuppliedInput?.conversionTracking?.verified === true,
+              ...(exampleRefs ? { exampleIds: exampleRefs } : {}),
             },
           }
         : {}),

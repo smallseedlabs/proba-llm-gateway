@@ -89,7 +89,7 @@ describe('brain campaign review (Hub-started run on the normal loop)', () => {
     expect(tools).toEqual(['analytics.report_checkpoint', 'analytics.review_campaign']);
     const system = JSON.stringify(llm.requests[0]?.messages ?? []);
     expect(system).toContain('Approved plan');
-    expect(system).toContain('Be realistic, not aggressive');
+    expect(system).toContain('past outcomes / examples in context');
     const analytics = snap.analytics as unknown as ReviewAnalytics;
     expect(analytics.outcome).toBe('dry_run_proposal');
     expect(analytics.grantsSpend).toBe(false);

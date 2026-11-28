@@ -12,7 +12,7 @@ describe('run brief', () => {
     const text = runBriefText(testRunRequest(), none);
     expect(text).toContain('Landing page: none supplied');
     expect(text).toContain('creative.draft_post');
-    expect(text).toContain('goals.approved_creative');
+    expect(text).toContain('saves it on the goal');
     expect(text).toContain('Hub analytics review');
   });
 
@@ -62,5 +62,16 @@ describe('run brief', () => {
     expect(text).not.toContain('smallseedlabs.co.uk');
     expect(text).not.toContain('target BOTH Meta and Reddit');
     expect(text).not.toContain('Launch on ALL connected platforms');
+  });
+});
+
+describe('no hardcoded marketing rules in the brief', () => {
+  it('contains the grounding rule and invariants, not platform/CTA/format heuristics', () => {
+    const text = runBriefText(undefined, { offeredTools: [], deniedByGuardrails: [] });
+    expect(text).toContain('plan.evidence');
+    expect(text).toContain('set plan.confidence to low');
+    for (const banned of ['WATCH_NOW', 'SHOP_NOW', 'SIGN_UP', 'Instagram', 'Reel', 'img-*', 'Act decisively', 'prefer']) {
+      expect(text).not.toContain(banned);
+    }
   });
 });

@@ -39,12 +39,21 @@ function creativeLine(request: HubRunRequest | undefined): string {
     return `Post copy: operator-approved copy is saved on the goal${type}.`;
   }
   return (
-    'Ad creative: none saved yet. Draft it with creative.draft_post from the goal, the operator page and the accepted research; ' +
-    'choose which connected platforms to roll out on (all or a subset; this is your decision): weigh destination fit, each platform\'s ad policy, budget per cell (each plan.cells entry needs at least 5/day) and the audience; ' +
-    'put one plan.cells entry per platform you choose and always explain the choice, including any connected platform you left out, in plan.reasons.platforms (the operator sees it on the card). ' +
-    'The operator approves or edits the draft card, which saves it on the goal (goals.approved_creative). ads.create_campaign is blocked until approved creative exists.'
+    'Ad creative: none saved yet. creative.draft_post proposes it with the plan; the operator approves or edits the card, which saves it on the goal. ' +
+    'ads.create_campaign is blocked until approved creative exists.'
   );
 }
+
+/**
+ * How decisions are grounded. No marketing rule lives here: platform choice (all, a subset, or staged), budget split,
+ * creative, CTA, format and targeting come from the retrieved examples / past outcomes in the context packet and from
+ * research done in this run, and the card shows which ones drove each decision.
+ */
+const GROUNDING =
+  'Decisions (which connected platforms, all at once or staged, budget split, creative, format, CTA, targeting, success metric, run length): ' +
+  'base each one on evidence you have in this run: past campaign outcomes and verified examples in the context below, and research.gather / web research results. ' +
+  'Cite them in plan.evidence ({decision, source: example|research|metrics, ref, note}; ref = the example id or research finding id) and set plan.confidence (low|medium|high). ' +
+  'When there are no relevant examples, research first and set plan.confidence to low; never fall back to a generic rule. Explain each choice in plan.reasons.';
 
 export function runBriefText(request: HubRunRequest | undefined, facts: RunBriefFacts): string {
   const url = normalizeLandingPageUrl(request?.userSuppliedInput?.landingPageUrl);
@@ -62,18 +71,12 @@ export function runBriefText(request: HubRunRequest | undefined, facts: RunBrief
       ? `Landing page: ${url} (operator-supplied).`
       : 'Landing page: none supplied. Ask the operator for their landingPageUrl before calling research.gather or ads.create_campaign; never invent or default a URL.',
     creativeLine(request),
-    'Defaults: do not ask the operator for success metric, platform, targeting or duration. Choose them yourself from the goal, page and research ' +
-      'and put them in the creative.draft_post plan card (plan + targeting, each with a "chose X because Y" reason); the operator can override any of it. ' +
-      'Act decisively from the submitted URL (even for social links or Reels): generate visuals with creative.generate_media and pop out a creative.draft_post decision card with your recommended creative, audience, and plan instead of stopping to ask clarifying questions. ' +
-      'When the URL is an Instagram Reel or social video, explicitly state in the copy and rationale that this promotes the Instagram Reel to drive views and outbound clicks, attach the Reel image (preferring the og:image / img-* source from research.gather before calling creative.generate_media to avoid wasting credits), and pick an appropriate ctaType (e.g. WATCH_NOW or LEARN_MORE). ' +
-      'General creative judgment (choose format, media, and CTA from the goal rather than relying on defaults): ' +
-      'use research img-* sources first when relevant and only call creative.generate_media if research returned no usable image; ' +
-      'match ctaType to intent (WATCH_NOW/LEARN_MORE for Reels/content, SIGN_UP/GET_QUOTE for SaaS/lead-gen, SHOP_NOW for ecommerce); ' +
-      'when promoting external links on social feeds, make the offer and destination clear in both headline/body and ctaType. ' +
-      'When calling ads.create_campaign, match the goal/workspace cap currency (e.g. GBP, USD, EUR) from context rather than guessing USD. ' +
-      'Ads creates every campaign PAUSED with a lifetime cap and an end date. After a create succeeds, say it was created paused on the platform and that nothing delivers or spends until the operator activates it; never call a paused campaign live or running.',
-      'On ads.create_campaign set lifetimeBudget = dailyBudget x the plan durationDays (7 when the plan has none), so the launch runs exactly as long as the approved plan card said. ' +
-      'When the plan has cells, create one campaign per cell, one ads.create_campaign call at a time: platform and dailyBudget exactly as that cell, same landing page and currency. If a platform rejects its create (for example a destination it does not accept), do not retry it with other values: leave that cell out, keep the other cells, and say which platform was rejected and why.',
+    GROUNDING,
+    'You choose these yourself and put them on the creative.draft_post card (plan + targeting); the operator can override any of it.',
+    'Invariants: match ads.create_campaign currency to the goal/workspace caps currency in context. Ads creates every campaign PAUSED with a lifetime cap and an end date; ' +
+      'after a create succeeds say it was created paused and that nothing delivers or spends until it is activated; never call a paused campaign live. ' +
+      'Set lifetimeBudget = dailyBudget x the plan durationDays (7 when the plan has none). Each plan.cells entry is one campaign at exactly that platform and dailyBudget (at least 5/day); ' +
+      'create stage-1 cells one ads.create_campaign call at a time; stage-2 cells only when the Hub asks for that expansion. If a platform rejects its create, do not retry it with other values; keep the other cells and say which platform rejected it and why.',
     facts.planFit ?? '',
     'Metrics: come from the Hub analytics review (the analytics section of your context), not from a tool you call.',
     facts.review ? `[review]\n${facts.review}` : '',
