@@ -153,7 +153,7 @@ export function brainReviewBrief(request: HubRunRequest, facts: ReviewFacts): st
       ? `This is the ${checkpoint} checkpoint: call analytics.report_checkpoint (target vs actual, continue / adjust / stop).`
       : 'Call analytics.review_campaign once with your note.',
     `Bounds: next check between ${facts.bounds.minCheckHours}h and ${facts.bounds.maxCheckHours}h; changes are a pause or a lower budget only, and anything over ${facts.bounds.maxAutoChangePct}% needs the operator.`,
-    'Be realistic, not aggressive: give changes time to work and wait for enough data unless something is urgent. Say why now, or why not yet.',
+    'Judge from the audited metrics, the approved plan and the past outcomes / examples in context; cite them, and say why now or why not yet.',
   ].join('\n');
 }
 

@@ -43,13 +43,26 @@ export function packetToText(packet: ContextPacket, options: { excludeSelf?: boo
     .map((section) => {
       const items = section.items
         .filter((item) => !(options.excludeSelf && isSelfItem(section, item)))
-        .map((item) => item.text ?? (item.data !== undefined ? JSON.stringify(item.data) : ''))
+        .map((item) => {
+          const body = item.text ?? (item.data !== undefined ? JSON.stringify(item.data) : '');
+          // The ref lets the brain cite this item as plan evidence; policy accepts only refs present in this packet.
+          return body ? `(ref ${itemRef(item)}) ${body}` : '';
+        })
         .filter((text) => text.length > 0)
         .join('\n');
       return items ? `[${section.kind}]\n${items}` : '';
     })
     .filter((block) => block.trim().length > 0)
     .join('\n\n');
+}
+
+function itemRef(item: PacketItem): string {
+  return `${item.sourceRef.source}:${item.sourceRef.id}`;
+}
+
+/** Refs of the non-self items in the packet (what plan.evidence may cite as examples). */
+export function contextItemRefs(packet: ContextPacket): string[] {
+  return packet.sections.flatMap((section) => section.items.filter((item) => !isSelfItem(section, item)).map(itemRef));
 }
 
 export function commandToUserText(request: HubRunRequest): string {

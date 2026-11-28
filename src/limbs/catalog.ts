@@ -214,7 +214,7 @@ export const VERB_CATALOG: readonly VerbDefinition[] = [
         aspectRatio: {
           type: 'string',
           enum: ['1:1', '4:5', '9:16', '16:9'],
-          description: '4:5 for Meta Feed (preferred), 9:16 for Reels/Stories, 1:1 square, 16:9 landscape.',
+          description: 'Aspect ratio of the asset: 4:5, 9:16, 1:1 or 16:9 (platform placement specs).',
         },
         quality: { type: 'string', enum: ['fast', 'high'], description: 'fast (economical default) or high (studio quality).' },
         source: {
@@ -303,7 +303,7 @@ export const VERB_CATALOG: readonly VerbDefinition[] = [
         plan: {
           type: 'object',
           description:
-            'Defaults you chose so the operator does not have to: platform (reddit | meta), successMetric (clicks|ctr|cpc|landing_page_views|signups|conversions), successTarget (number over the run), durationDays, dailyBudget (goal currency, inside the spend caps; the total across cells), cells (optional, multi-platform: [{platform, dailyBudget}] one per connected platform, each >= 5/day, summing to dailyBudget; platform = the first cell), reasons {field: "chose X because Y"; put why a connected platform was skipped in reasons.platforms}.',
+            'Defaults you chose so the operator does not have to: platform (reddit | meta), successMetric (clicks|ctr|cpc|landing_page_views|signups|conversions), successTarget (number over the run), durationDays, dailyBudget (goal currency, inside the spend caps; the total across cells), cells (optional: [{platform, dailyBudget, stage?}] one per platform you chose, each >= 5/day, summing to dailyBudget; stage 2 = staged rollout, launched only on an approved expansion; platform = a stage-1 cell), evidence [{decision, source: example|research|metrics, ref, note}] (ref = a context item ref or an accepted research finding id), confidence (low|medium|high; low when nothing relevant was found), reasons {field: "chose X because Y"; reasons.platforms and reasons.rollout explain the platform and staging choice}.',
         },
       },
     },

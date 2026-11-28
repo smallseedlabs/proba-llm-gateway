@@ -22,6 +22,10 @@ export interface PlanRules {
   spendCaps?: GoalSpendCaps;
   /** True only when the destination has verified conversion tracking (pixel / conversion events). */
   conversionTrackingVerified?: boolean;
+  /** Accepted research finding ids for this goal: the only research refs plan.evidence may cite. */
+  researchFindingIds?: readonly string[];
+  /** Context item refs (source:id) present in this run: the only example refs plan.evidence may cite. */
+  exampleIds?: readonly string[];
 }
 export const DEFAULT_PLAN_RULES: PlanRules = Object.freeze({ maxCommunities: PLAN_LOCKS.maxCommunities, maxScheduleDays: PLAN_LOCKS.maxScheduleDays });
 
@@ -46,12 +50,23 @@ export interface CheckedPlan {
   /** Daily budget the plan runs at (goal currency); required when spend caps are configured. */
   dailyBudget?: number;
   /** One test cell per platform; their daily budgets sum to dailyBudget. Absent = one cell on platform. */
-  cells?: Array<{ platform: SupportedPlanPlatform; dailyBudget: number }>;
+  cells?: Array<{ platform: SupportedPlanPlatform; dailyBudget: number; stage?: 2 }>;
+  /** Which examples / research / metrics drove each decision (shown on the card). */
+  evidence?: PlanEvidence[];
+  /** The brain's confidence in the plan; low when it had no relevant examples. */
+  confidence?: 'low' | 'medium' | 'high';
   reasons: Record<string, string>;
 }
 
 /** Each platform cell needs at least this much per day to learn anything (mirrors Ads planner MIN_CELL_DAILY_BUDGET). */
 export const PLAN_MIN_CELL_DAILY = 5;
+
+export interface PlanEvidence {
+  decision: string;
+  source: 'example' | 'research' | 'metrics';
+  ref: string;
+  note?: string;
+}
 
 function isRecord(v: unknown): v is Record<string, unknown> {
   return typeof v === 'object' && v !== null && !Array.isArray(v);
@@ -107,7 +122,7 @@ export function checkTargeting(raw: unknown, rules: PlanRules = DEFAULT_PLAN_RUL
 export function checkPlan(raw: unknown, rules: PlanRules = DEFAULT_PLAN_RULES): { ok: true; plan?: CheckedPlan } | { ok: false; reason: string } {
   if (raw === undefined) return { ok: true };
   if (!isRecord(raw)) return { ok: false, reason: 'plan must be an object' };
-  const allowed = new Set(['platform', 'successMetric', 'successTarget', 'durationDays', 'dailyBudget', 'cells', 'reasons']);
+  const allowed = new Set(['platform', 'successMetric', 'successTarget', 'durationDays', 'dailyBudget', 'cells', 'evidence', 'confidence', 'reasons']);
   for (const k of Object.keys(raw)) if (!allowed.has(k)) return { ok: false, reason: `plan.${k} is not supported` };
   const platform = raw.platform ?? 'reddit';
   if (typeof platform !== 'string' || !(SUPPORTED_PLAN_PLATFORMS as readonly string[]).includes(platform)) {
@@ -157,15 +172,16 @@ export function checkPlan(raw: unknown, rules: PlanRules = DEFAULT_PLAN_RULES): 
       if (typeof c.dailyBudget !== 'number' || !Number.isFinite(c.dailyBudget) || c.dailyBudget < PLAN_MIN_CELL_DAILY - 1e-9) {
         return { ok: false, reason: `plan.cells ${c.platform} dailyBudget must be at least ${PLAN_MIN_CELL_DAILY}/day; drop that cell or give it ${PLAN_MIN_CELL_DAILY}` };
       }
-      cells.push({ platform: c.platform as SupportedPlanPlatform, dailyBudget: c.dailyBudget });
+      if (c.stage !== undefined && c.stage !== 1 && c.stage !== 2) return { ok: false, reason: 'plan.cells stage must be 1 (launch now) or 2 (staged: launched on an approved expansion)' };
+      cells.push({ platform: c.platform as SupportedPlanPlatform, dailyBudget: c.dailyBudget, ...(c.stage === 2 ? { stage: 2 as const } : {}) });
     }
     const sum = Number(cells.reduce((a, c) => a + c.dailyBudget, 0).toFixed(2));
     if (dailyBudget === undefined) dailyBudget = sum;
     if (Math.abs(sum - dailyBudget) > 0.005) {
       return { ok: false, reason: `plan.cells daily budgets sum to ${sum} but plan.dailyBudget is ${dailyBudget}; make dailyBudget the total of the cells` };
     }
-    if (!cells.some((c) => c.platform === typedPlatform)) {
-      return { ok: false, reason: 'plan.platform must be one of the plan.cells platforms (the primary cell)' };
+    if (!cells.some((c) => c.platform === typedPlatform && c.stage !== 2)) {
+      return { ok: false, reason: 'plan.platform must be a stage-1 plan.cells platform (the primary cell launched now)' };
     }
   }
   if (hasSpendCaps(rules.spendCaps)) {
@@ -187,6 +203,8 @@ export function checkPlan(raw: unknown, rules: PlanRules = DEFAULT_PLAN_RULES): 
       };
     }
   }
+  const grounding = checkGrounding(raw.evidence, raw.confidence, rules.researchFindingIds, rules.exampleIds);
+  if (!grounding.ok) return grounding;
   const reasons: Record<string, string> = {};
   if (raw.reasons !== undefined) {
     if (!isRecord(raw.reasons)) return { ok: false, reason: 'plan.reasons must map a field to a short reason' };
@@ -194,9 +212,49 @@ export function checkPlan(raw: unknown, rules: PlanRules = DEFAULT_PLAN_RULES): 
       if (typeof v === 'string' && v.trim()) reasons[k.slice(0, 40)] = v.trim().slice(0, 300);
     }
   }
-  return { ok: true, plan: { platform: typedPlatform, successMetric: raw.successMetric as SuccessMetric, ...(successTarget ? { successTarget } : {}), ...(durationDays ? { durationDays } : {}), ...(dailyBudget ? { dailyBudget } : {}), ...(cells && cells.length > 1 ? { cells } : {}), reasons } };
+  return { ok: true, plan: { platform: typedPlatform, successMetric: raw.successMetric as SuccessMetric, ...(successTarget ? { successTarget } : {}), ...(durationDays ? { durationDays } : {}), ...(dailyBudget ? { dailyBudget } : {}), ...(cells && (cells.length > 1 || cells.some((c) => c.stage === 2)) ? { cells } : {}), ...(grounding.evidence.length ? { evidence: grounding.evidence } : {}), ...(grounding.confidence ? { confidence: grounding.confidence } : {}), reasons } };
 }
 
 function capsText(caps: GoalSpendCaps): string {
   return [caps.dailyCap ? `${caps.dailyCap}/day` : '', caps.lifetimeCap ? `${caps.lifetimeCap} total` : ''].filter(Boolean).join(' and ');
+}
+
+/**
+ * Grounding invariant (not a marketing rule): research refs must be accepted findings of this goal and example refs
+ * must be examples present in this run's context; a plan with no evidence at all must say its confidence is low.
+ */
+function checkGrounding(
+  rawEvidence: unknown,
+  rawConfidence: unknown,
+  findingIds: readonly string[] | undefined,
+  exampleIds: readonly string[] | undefined
+): { ok: true; evidence: PlanEvidence[]; confidence?: 'low' | 'medium' | 'high' } | { ok: false; reason: string } {
+  const confidence = rawConfidence === undefined ? undefined : rawConfidence;
+  if (confidence !== undefined && confidence !== 'low' && confidence !== 'medium' && confidence !== 'high') {
+    return { ok: false, reason: 'plan.confidence must be low, medium or high' };
+  }
+  const evidence: PlanEvidence[] = [];
+  if (rawEvidence !== undefined) {
+    if (!Array.isArray(rawEvidence) || rawEvidence.length > 12) return { ok: false, reason: 'plan.evidence must be a list of at most 12 {decision, source, ref, note}' };
+    for (const e of rawEvidence) {
+      if (!isRecord(e) || typeof e.decision !== 'string' || !e.decision.trim() || typeof e.ref !== 'string' || !e.ref.trim()) {
+        return { ok: false, reason: 'each plan.evidence entry needs decision, source (example|research|metrics) and ref' };
+      }
+      if (e.source !== 'example' && e.source !== 'research' && e.source !== 'metrics') {
+        return { ok: false, reason: 'plan.evidence source must be example, research or metrics' };
+      }
+      const ref = e.ref.trim();
+      if (e.source === 'research' && findingIds && !findingIds.includes(ref)) {
+        return { ok: false, reason: `plan.evidence cites research ${ref.slice(0, 40)}, which is not an accepted finding for this goal; cite an accepted finding id` };
+      }
+      if (e.source === 'example' && exampleIds && !exampleIds.includes(ref)) {
+        return { ok: false, reason: `plan.evidence cites example ${ref.slice(0, 40)}, which is not in this run's context; cite an example id from the context or drop it` };
+      }
+      evidence.push({ decision: e.decision.trim().slice(0, 40), source: e.source, ref: ref.slice(0, 120), ...(typeof e.note === 'string' && e.note.trim() ? { note: e.note.trim().slice(0, 200) } : {}) });
+    }
+  }
+  if (evidence.length === 0 && confidence !== undefined && confidence !== 'low') {
+    return { ok: false, reason: 'plan.confidence must be low when plan.evidence cites no example or research; research first, or say confidence is low' };
+  }
+  return { ok: true, evidence, ...(confidence ? { confidence: confidence as 'low' | 'medium' | 'high' } : evidence.length === 0 ? { confidence: 'low' as const } : {}) };
 }

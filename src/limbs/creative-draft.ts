@@ -10,7 +10,7 @@
  */
 
 import { normalizeLandingPageUrl } from '../research/input.js';
-import { checkPlan, checkTargeting, type CheckedPlan, type CheckedTargeting, type PlanRules } from './plan-sections.js';
+import { checkPlan, checkTargeting, DEFAULT_PLAN_RULES, type CheckedPlan, type CheckedTargeting, type PlanRules } from './plan-sections.js';
 
 /** Code locks. Reddit headline max is 300; body is locked well under Reddit's 40k so drafts stay ad-sized. */
 export const CREATIVE_LOCKS = Object.freeze({ maxHeadlineChars: 300, maxBodyChars: 10_000, maxClaims: 10 });
@@ -279,7 +279,7 @@ export function checkCreativeDraft(raw: Record<string, unknown>, input: DraftChe
   }
   const targeting = checkTargeting(raw.targeting, input.planRules);
   if (!targeting.ok) return { ok: false, code: 'creative_invalid', reason: targeting.reason };
-  const plan = checkPlan(raw.plan, input.planRules);
+  const plan = checkPlan(raw.plan, { ...(input.planRules ?? DEFAULT_PLAN_RULES), researchFindingIds: input.research.findingIds });
   if (!plan.ok) return { ok: false, code: 'creative_invalid', reason: plan.reason };
   if (
     plan.plan?.platform === 'reddit' &&
