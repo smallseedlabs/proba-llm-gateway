@@ -1,7 +1,9 @@
 import type { GoalSpendCaps } from './plan-fit.js';
 
 /** Smallest total worth testing when no lower goal cap is configured. */
-export const MIN_TEST_BUDGET = 30;
+export const MIN_TEST_BUDGET = 15;
+/** Smallest daily budget one cell (a platform or a variant) gets; mirrors Ads' planner. */
+export const MIN_CELL_DAILY_BUDGET = 5;
 
 export interface PlannerBoundsClamp {
   field: string;
@@ -62,18 +64,18 @@ export function evaluateCampaignPlan(raw: Record<string, unknown>, maxDailyCap =
     };
   }
 
+  const maxCells = Math.max(1, Math.min(4, Math.floor(totalBudget / (MIN_CELL_DAILY_BUDGET * durationDays) + 1e-9)));
   let effectivePlatforms = [...platforms];
-  if (effectivePlatforms.length > 1 && totalBudget < 100) {
+  if (effectivePlatforms.length > maxCells) {
     clamps.push({
       field: 'platforms',
       requested: effectivePlatforms,
-      applied: [effectivePlatforms[0]],
-      reason: 'Multi-platform requires budget >= 100',
+      applied: effectivePlatforms.slice(0, maxCells),
+      reason: `Each platform needs at least ${MIN_CELL_DAILY_BUDGET}/day for ${durationDays} days; budget ${totalBudget} supports ${maxCells}`,
     });
-    effectivePlatforms = [effectivePlatforms[0]];
+    effectivePlatforms = effectivePlatforms.slice(0, maxCells);
   }
 
-  const maxCells = totalBudget >= 300 ? 4 : totalBudget >= 100 ? 2 : 1;
   const reqCells = typeof raw.requestedCells === 'number' ? Math.floor(raw.requestedCells) : maxCells;
   let cells = maxCells;
   if (reqCells >= 1 && reqCells <= maxCells) {

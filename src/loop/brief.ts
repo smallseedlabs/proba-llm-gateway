@@ -71,6 +71,7 @@ export function runBriefText(request: HubRunRequest | undefined, facts: RunBrief
       'when promoting external links on social feeds, make the offer and destination clear in both headline/body and ctaType. ' +
       'When calling ads.create_campaign, match the goal/workspace cap currency (e.g. GBP, USD, EUR) from context rather than guessing USD. ' +
       'Ads creates every campaign PAUSED with a lifetime cap and an end date. After a create succeeds, say it was created paused on the platform and that nothing delivers or spends until the operator activates it; never call a paused campaign live or running.',
+      'On ads.create_campaign set lifetimeBudget = dailyBudget x the plan durationDays (7 when the plan has none), so the launch runs exactly as long as the approved plan card said.',
     facts.planFit ?? '',
     'Metrics: come from the Hub analytics review (the analytics section of your context), not from a tool you call.',
     facts.review ? `[review]\n${facts.review}` : '',
