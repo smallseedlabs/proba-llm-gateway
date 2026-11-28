@@ -1,10 +1,9 @@
 import type { GoalSpendCaps } from './plan-fit.js';
 
-/** Smallest total worth testing when no lower goal cap is configured. */
-/** Floor used only when no lifetime cap was provided. A smaller operator total is allowed. */
-export const MIN_TEST_BUDGET = 15;
-/** Smallest daily budget one cell (a platform or a variant) gets; mirrors Ads' planner. */
-export const MIN_CELL_DAILY_BUDGET = 5;
+/** @deprecated No product floor: any positive operator total is allowed. */
+export const MIN_TEST_BUDGET = 0;
+/** @deprecated Not a product floor. Cell dailies are the brain's, inside the goal total. */
+export const MIN_CELL_DAILY_BUDGET = 0;
 
 export interface PlannerBoundsClamp {
   field: string;
@@ -56,51 +55,31 @@ export function evaluateCampaignPlan(raw: Record<string, unknown>, maxDailyCap =
     clamps.push({ field: 'totalBudget', requested: totalBudget, applied: spendCaps.lifetimeCap, reason: `Clamped to the goal total cap (${spendCaps.lifetimeCap})` });
     totalBudget = spendCaps.lifetimeCap;
   }
-  const minimum = spendCaps.lifetimeCap && spendCaps.lifetimeCap > 0 ? Math.min(MIN_CELL_DAILY_BUDGET, spendCaps.lifetimeCap) : MIN_TEST_BUDGET;
-  if (!Number.isFinite(totalBudget) || totalBudget < minimum) {
+  if (!Number.isFinite(totalBudget) || totalBudget <= 0) {
     return {
       ok: false,
       code: 'budget_below_minimum',
-      message: `Total budget ${totalBudget} is below the minimum that can be allocated (${minimum}).`,
+      message: 'Total budget must be a positive number (the operator lifetime total).',
     };
   }
 
-  const maxCells = Math.max(1, Math.min(4, Math.floor(totalBudget / (MIN_CELL_DAILY_BUDGET * durationDays) + 1e-9)));
-  let effectivePlatforms = [...platforms];
-  if (effectivePlatforms.length > maxCells) {
-    clamps.push({
-      field: 'platforms',
-      requested: effectivePlatforms,
-      applied: effectivePlatforms.slice(0, maxCells),
-      reason: `Each platform needs at least ${MIN_CELL_DAILY_BUDGET}/day for ${durationDays} days; budget ${totalBudget} supports ${maxCells}`,
-    });
-    effectivePlatforms = effectivePlatforms.slice(0, maxCells);
-  }
-
-  const reqCells = typeof raw.requestedCells === 'number' ? Math.floor(raw.requestedCells) : maxCells;
-  let cells = maxCells;
-  if (reqCells >= 1 && reqCells <= maxCells) {
-    cells = reqCells;
-  } else if (reqCells > maxCells) {
-    clamps.push({
-      field: 'cells',
-      requested: reqCells,
-      applied: maxCells,
-      reason: `Budget ${totalBudget} supports at most ${maxCells} cell(s)`,
-    });
+  const effectivePlatforms = [...platforms];
+  let cells = effectivePlatforms.length;
+  if (typeof raw.requestedCells === 'number' && raw.requestedCells >= 1) {
+    cells = Math.floor(raw.requestedCells);
   }
 
   const reqDaily =
     typeof raw.requestedDailyBudget === 'number' && raw.requestedDailyBudget > 0
       ? raw.requestedDailyBudget
-      : Number((totalBudget / durationDays).toFixed(2));
+      : Math.floor((totalBudget / durationDays) * 100) / 100;
   let dailyBudget = reqDaily;
   if (spendCaps.dailyCap && dailyBudget > spendCaps.dailyCap) {
     clamps.push({ field: 'dailyBudget', requested: dailyBudget, applied: spendCaps.dailyCap, reason: `Clamped to the goal daily cap (${spendCaps.dailyCap})` });
     dailyBudget = spendCaps.dailyCap;
   }
   if (dailyBudget * durationDays > totalBudget + 1e-9) {
-    const fitted = Number((totalBudget / durationDays).toFixed(2));
+    const fitted = Math.floor((totalBudget / durationDays) * 100) / 100;
     clamps.push({ field: 'dailyBudget', requested: dailyBudget, applied: fitted, reason: `dailyBudget x ${durationDays} days must fit the total (${totalBudget})` });
     dailyBudget = fitted;
   }
@@ -122,19 +101,8 @@ export function evaluateCampaignPlan(raw: Record<string, unknown>, maxDailyCap =
     objective = 'OUTCOME_AWARENESS';
     optimizationGoal = 'IMPRESSIONS';
   } else if ((intent === 'sales' || intent === 'leads') && hasPixel) {
-    if (intent === 'sales' && dailyBudget < 100) {
-      objective = 'OUTCOME_TRAFFIC';
-      optimizationGoal = 'LANDING_PAGE_VIEWS';
-      clamps.push({
-        field: 'objective',
-        requested: 'OUTCOME_SALES',
-        applied: 'OUTCOME_TRAFFIC',
-        reason: 'dailyBudget < 100 cannot sustain purchase conversion learning',
-      });
-    } else {
-      objective = intent === 'sales' ? 'OUTCOME_SALES' : 'OUTCOME_LEADS';
-      optimizationGoal = 'OFFSITE_CONVERSIONS';
-    }
+    objective = intent === 'sales' ? 'OUTCOME_SALES' : 'OUTCOME_LEADS';
+    optimizationGoal = 'OFFSITE_CONVERSIONS';
   }
 
   return {

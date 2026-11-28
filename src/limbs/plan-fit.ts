@@ -62,8 +62,8 @@ export function spendCapsBriefText(caps: GoalSpendCaps | undefined, conversionTr
     parts.push(
       `The operator's budget is the LIFETIME TOTAL for this goal (not a daily amount). Spend caps (enforced at plan check and by Ads at launch, goal currency): ${[daily, total].filter(Boolean).join(' and ')}. ` +
         `Derive plan.dailyBudget as total / durationDays (default ${DEFAULT_RUN_DAYS} days) and split it across cells; the sum of cell lifetimes (cell daily x days) must be <= the total cap, and dailyBudget <= the daily cap. ` +
-        `Platform minimum daily budgets still apply (Meta: about £0.75/day for impressions or video views, about £3.72/day for clicks/engagement, about £29.76/day for conversions/leads, per ad set, GBP snapshot of Meta minimum_budgets; Reddit: $5 / about £5 per ad group per day). ` +
-        `If a platform minimum would make daily x days exceed the total, do not raise the total: drop that platform or propose fewer days or fewer cells, and say so in plan.reasons.platforms / reasons.budget / on the card.`
+        `Do not invent a platform minimum or a per-cell floor. Only apply a platform min when you have a live API value or a sourced, dated research/memory fact, and cite it on the card. ` +
+        `If you are unsure, include the platform within the lifetime total; if the platform later rejects the cell, pause only that cell and keep the others. Never raise the operator total to meet a min.`
     );
   }
   parts.push(

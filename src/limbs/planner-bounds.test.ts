@@ -4,7 +4,7 @@ import { DomainLimbExecutor } from './dispatcher.js';
 import { evaluateCampaignPlan, validateAgainstPlannerBounds } from './planner-bounds.js';
 
 describe('H2-03 ads.plan and planner bounds enforcement', () => {
-  it('computes deterministic plan with clamps', () => {
+  it('honours the requested cell count (no invented 5/day or max-4 cap)', () => {
     const res = evaluateCampaignPlan(
       {
         totalBudget: 100,
@@ -17,8 +17,10 @@ describe('H2-03 ads.plan and planner bounds enforcement', () => {
     );
     expect(res.ok).toBe(true);
     if (res.ok) {
-      expect(res.plan.cells).toBe(2);
-      expect(res.plan.clamps.some((c) => c.field === 'cells')).toBe(true);
+      expect(res.plan.cells).toBe(4);
+      expect(res.plan.clamps.some((c) => c.field === 'cells')).toBe(false);
+      expect(res.plan.totalBudget).toBe(100);
+      expect(res.plan.dailyBudget * res.plan.durationDays).toBeLessThanOrEqual(100 + 1e-9);
     }
   });
 

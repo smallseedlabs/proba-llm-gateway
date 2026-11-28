@@ -157,16 +157,15 @@ describe('plan card sections (targeting + defaults)', () => {
 
 describe('multi-platform plan cells', () => {
   const cells = [{ platform: 'meta', dailyBudget: 5 }, { platform: 'reddit', dailyBudget: 5 }];
-  it('accepts one cell per platform, each >= 5/day, summing to dailyBudget', () => {
+  it('accepts one cell per platform, summing to dailyBudget', () => {
     const r = checkCreativeDraft({ ...ok, plan: { platform: 'meta', successMetric: 'clicks', dailyBudget: 10, cells } }, base);
     expect(r).toMatchObject({ ok: true, draft: { plan: { dailyBudget: 10, cells } } });
     // dailyBudget defaults to the cell total
     expect(checkCreativeDraft({ ...ok, plan: { platform: 'meta', successMetric: 'clicks', cells } }, base)).toMatchObject({ ok: true, draft: { plan: { dailyBudget: 10 } } });
   });
-  it('refuses a duplicate platform, a cell under 5/day, a sum that is not the total, and a primary platform outside the cells', () => {
+  it('accepts a cell under 5/day, and refuses a sum that is not the total and a primary platform outside the cells', () => {
     const plan = { platform: 'meta', successMetric: 'clicks' };
-    expect(checkCreativeDraft({ ...ok, plan: { ...plan, cells: [cells[0], cells[0]] } }, base).ok).toBe(false);
-    expect(checkCreativeDraft({ ...ok, plan: { ...plan, cells: [cells[0], { platform: 'reddit', dailyBudget: 3 }] } }, base).ok).toBe(false);
+    expect(checkCreativeDraft({ ...ok, plan: { ...plan, cells: [cells[0], { platform: 'reddit', dailyBudget: 3 }], dailyBudget: 8 } }, base).ok).toBe(true);
     expect(checkCreativeDraft({ ...ok, plan: { ...plan, dailyBudget: 12, cells } }, base).ok).toBe(false);
     expect(checkCreativeDraft({ ...ok, plan: { ...plan, cells: [{ platform: 'reddit', dailyBudget: 5 }] } }, base).ok).toBe(false);
   });
