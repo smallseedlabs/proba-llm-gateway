@@ -22,6 +22,8 @@ export interface AdsDomainAction {
   verb: string;
   args: Record<string, unknown>;
   idempotencyKey: string;
+  goalLifetimeCap?: number;
+  goalDailyCap?: number;
   signal?: AbortSignal;
 }
 

@@ -33,6 +33,16 @@ export function spendCapsFromEnv(env: NodeJS.ProcessEnv): GoalSpendCaps {
   return { ...(dailyCap ? { dailyCap } : {}), ...(lifetimeCap ? { lifetimeCap } : {}) };
 }
 
+/** Tighten workspace env caps with the operator lifetime total (and derived daily). Never loosens. */
+export function mergeSpendCaps(env: GoalSpendCaps, goal?: { lifetimeCap?: number; dailyCap?: number } | null): GoalSpendCaps {
+  const nums = (...xs: Array<number | undefined>) => xs.filter((n): n is number => typeof n === 'number' && n > 0);
+  const lifetimeCap = nums(env.lifetimeCap, goal?.lifetimeCap);
+  const lifetime = lifetimeCap.length ? Math.min(...lifetimeCap) : undefined;
+  const dailyCap = nums(env.dailyCap, goal?.dailyCap, lifetime);
+  const daily = dailyCap.length ? Math.min(...dailyCap) : undefined;
+  return { ...(daily ? { dailyCap: daily } : {}), ...(lifetime ? { lifetimeCap: lifetime } : {}) };
+}
+
 export function hasSpendCaps(caps: GoalSpendCaps | undefined): caps is GoalSpendCaps {
   return Boolean(caps && (caps.dailyCap || caps.lifetimeCap));
 }
@@ -50,9 +60,10 @@ export function spendCapsBriefText(caps: GoalSpendCaps | undefined, conversionTr
     const daily = caps.dailyCap ? `at most ${caps.dailyCap} per day` : '';
     const total = caps.lifetimeCap ? `at most ${caps.lifetimeCap} in total` : '';
     parts.push(
-      `Spend caps (enforced by Ads at launch, per goal, goal currency): ${[daily, total].filter(Boolean).join(' and ')}. ` +
-        `Set plan.dailyBudget and plan.durationDays so dailyBudget <= the daily cap and dailyBudget x durationDays <= the total cap ` +
-        `(no durationDays means ${DEFAULT_RUN_DAYS} days). If the goal budget is above a cap, plan at the cap and say so in plan.reasons.budget.`
+      `The operator's budget is the LIFETIME TOTAL for this goal (not a daily amount). Spend caps (enforced at plan check and by Ads at launch, goal currency): ${[daily, total].filter(Boolean).join(' and ')}. ` +
+        `Derive plan.dailyBudget as total / durationDays (default ${DEFAULT_RUN_DAYS} days) and split it across cells; the sum of cell lifetimes (cell daily x days) must be <= the total cap, and dailyBudget <= the daily cap. ` +
+        `Platform minimum daily budgets still apply (Meta: about £0.75/day for impressions or video views, about £3.72/day for clicks/engagement, about £29.76/day for conversions/leads, per ad set, GBP snapshot of Meta minimum_budgets; Reddit: $5 / about £5 per ad group per day). ` +
+        `If a platform minimum would make daily x days exceed the total, do not raise the total: drop that platform or propose fewer days or fewer cells, and say so in plan.reasons.platforms / reasons.budget / on the card.`
     );
   }
   parts.push(

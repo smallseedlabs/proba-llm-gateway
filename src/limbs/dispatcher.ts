@@ -387,6 +387,8 @@ export class DomainLimbExecutor implements LimbExecutor {
         verb: call.verb.name,
         args,
         idempotencyKey: call.idempotencyKey,
+        ...(this.spendCaps.lifetimeCap ? { goalLifetimeCap: this.spendCaps.lifetimeCap } : {}),
+        ...(this.spendCaps.dailyCap ? { goalDailyCap: this.spendCaps.dailyCap } : {}),
         signal: ctx.signal,
       });
       if (result.ok) {
