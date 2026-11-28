@@ -67,7 +67,13 @@ describe('ads.plan stays inside the caps', () => {
   });
   it('a total cap below the default minimum still plans at the cap', () => {
     expect(evaluateCampaignPlan({ totalBudget: 15, durationDays: 5, platforms: ['meta'], geolocations: ['GB'] }, 500, { dailyCap: 5, lifetimeCap: 15 }).ok).toBe(true);
-    expect(evaluateCampaignPlan({ totalBudget: 15, durationDays: 5, platforms: ['meta'], geolocations: ['GB'] }).ok).toBe(false);
+    expect(evaluateCampaignPlan({ totalBudget: 10, durationDays: 5, platforms: ['meta'], geolocations: ['GB'] }).ok).toBe(false);
+  });
+  it('low budgets run one platform per 5/day for the run (Meta + Reddit at £70 over 7 days, not at £35)', () => {
+    const two = evaluateCampaignPlan({ totalBudget: 70, durationDays: 7, platforms: ['meta', 'reddit'], geolocations: ['GB'], currency: 'GBP' });
+    expect(two.ok && two.plan.platforms).toEqual(['meta', 'reddit']);
+    const one = evaluateCampaignPlan({ totalBudget: 35, durationDays: 7, platforms: ['meta', 'reddit'], geolocations: ['GB'], currency: 'GBP' });
+    expect(one.ok && one.plan.platforms).toEqual(['meta']);
   });
 });
 
