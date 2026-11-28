@@ -45,6 +45,8 @@ export type AdsDomainResult =
 /** Read-only contract check: would Ads apply these create args / this targeting exactly? */
 export interface AdsValidateQuery {
   workspaceId: string;
+  /** Sent as x-trace-id so Ads audits its provider calls under the run's trace. */
+  traceId?: string;
   userId: string;
   goalId?: string;
   /** Full ads.create_campaign args (as they would be sent), or… */

@@ -354,6 +354,7 @@ export async function runPreflight(
     try {
       adsReport = await deps.ads.preflight({
         workspaceId: request.workspaceId,
+        traceId: request.traceId,
         userId: request.userId,
         goalId: request.goalId,
         verb: intent.kind === 'ads_mutate' ? intent.verb : undefined,
