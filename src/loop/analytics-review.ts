@@ -28,6 +28,7 @@ export function analyticsConfigOf(deps: LoopBodyDeps): AnalyticsEvaluatorConfig 
     cooldownMs: cfg.cooldownMs,
     maxProposalDailyBudget: cfg.maxProposalDailyBudget,
     maxProposalDecreasePct: cfg.maxProposalDecreasePct,
+    maxProposalIncreasePct: cfg.maxProposalIncreasePct ?? 1,
   };
 }
 

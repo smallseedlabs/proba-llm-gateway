@@ -218,6 +218,15 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): GatewayService
         }
         return parsed;
       })(),
+      maxProposalIncreasePct: (() => {
+        const raw = env.ANALYTICS_MAX_PROPOSAL_INCREASE_PCT?.trim();
+        if (!raw) return 1;
+        const parsed = Number(raw);
+        if (!Number.isFinite(parsed) || parsed < 0 || parsed > 1) {
+          throw new ConfigError('ANALYTICS_MAX_PROPOSAL_INCREASE_PCT must be between 0 and 1');
+        }
+        return parsed;
+      })(),
       storeDir: analyticsStoreDir,
     },
     actionPolicy: {

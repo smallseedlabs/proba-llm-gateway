@@ -8,7 +8,7 @@ import { z } from 'zod';
 export const analyticsOutcomeSchema = z.enum(['report', 'no_action', 'blocked', 'dry_run_proposal']);
 export type AnalyticsOutcome = z.infer<typeof analyticsOutcomeSchema>;
 
-export const analyticsReviewIntentSchema = z.enum(['report', 'propose_pause', 'propose_cap']);
+export const analyticsReviewIntentSchema = z.enum(['report', 'propose_pause', 'propose_cap', 'propose_raise']);
 export type AnalyticsReviewIntent = z.infer<typeof analyticsReviewIntentSchema>;
 
 export const analyticsGateCodeSchema = z.enum([
@@ -110,4 +110,6 @@ export interface AnalyticsEvaluatorConfig {
   cooldownMs: number;
   maxProposalDailyBudget: number | null;
   maxProposalDecreasePct: number | null;
+  /** Max fraction a rebalance raise may add to currentDailyBudget (default 1 = at most double). */
+  maxProposalIncreasePct?: number | null;
 }

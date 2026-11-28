@@ -80,6 +80,8 @@ export interface AnalyticsConfig {
   maxProposalDailyBudget: number | null;
   /** Max fraction a cap may decrease currentDailyBudget. Unset = no decrease ceiling. */
   maxProposalDecreasePct: number | null;
+  /** Max fraction a rebalance raise may add per step (default 1 = at most double). */
+  maxProposalIncreasePct?: number | null;
   storeDir: string;
 }
 
