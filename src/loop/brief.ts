@@ -23,6 +23,8 @@ export interface RunBriefFacts {
   deniedByGuardrails: readonly string[];
   /** Brain campaign review facts (trigger, plan, audited metrics present, bounds); absent for other runs. */
   review?: string;
+  /** Spend caps and measurability the plan must fit (same for every destination). */
+  planFit?: string;
 }
 
 /** Used only when the context packet carries no self memory (memory-api unavailable). The full self lives in proba-memory. */
@@ -68,6 +70,7 @@ export function runBriefText(request: HubRunRequest | undefined, facts: RunBrief
       'match ctaType to intent (WATCH_NOW/LEARN_MORE for Reels/content, SIGN_UP/GET_QUOTE for SaaS/lead-gen, SHOP_NOW for ecommerce); ' +
       'when promoting external links on social feeds, make the offer and destination clear in both headline/body and ctaType. ' +
       'When calling ads.create_campaign, match the goal/workspace cap currency (e.g. GBP, USD, EUR) from context rather than guessing USD.',
+    facts.planFit ?? '',
     'Metrics: come from the Hub analytics review (the analytics section of your context), not from a tool you call.',
     facts.review ? `[review]\n${facts.review}` : '',
     facts.review && facts.offeredTools.length > 0

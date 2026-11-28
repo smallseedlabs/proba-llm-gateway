@@ -303,7 +303,7 @@ export const VERB_CATALOG: readonly VerbDefinition[] = [
         plan: {
           type: 'object',
           description:
-            'Defaults you chose so the operator does not have to: platform (reddit | meta), successMetric (clicks|ctr|cpc|landing_page_views|signups|conversions), successTarget (number over the run), durationDays, reasons {field: "chose X because Y"}.',
+            'Defaults you chose so the operator does not have to: platform (reddit | meta), successMetric (clicks|ctr|cpc|landing_page_views|signups|conversions), successTarget (number over the run), durationDays, dailyBudget (goal currency, inside the spend caps), reasons {field: "chose X because Y"}.',
         },
       },
     },

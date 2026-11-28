@@ -1,5 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { ConfigError } from './errors.js';
+import { spendCapsFromEnv } from './limbs/plan-fit.js';
 import { loadGuardrails } from './guardrails/guardrails.js';
 import {
   ADS_AUDIENCE,
@@ -184,6 +185,8 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): GatewayService
       unknownBalancePolicy: 'refuse_mutating',
       billingRequirement: parseBillingRequirement(env.ADS_BILLING_REQUIREMENT),
       preflightFreshnessMs: envInt(env, 'ADS_PREFLIGHT_FRESHNESS_MS', 15_000, 1_000, 300_000),
+      /** Same env names Ads enforces at launch, so the brain plans inside them. */
+      goalCaps: spendCapsFromEnv(env),
     },
     research: {
       httpFetchEnabled: envBool(env, 'RESEARCH_HTTP_FETCH', false),

@@ -228,7 +228,7 @@ export async function createRuntime(config: GatewayServiceConfig, overrides: Run
       ? new MemoryActionOutcomeStore(config.env)
       : new FileActionOutcomeStore(config.actionPolicy.outcomeStoreDir));
   const researchRuntime = { provider: researchProvider, store: researchStore, clock };
-  const tools = overrides.tools ?? new DomainLimbExecutor(ads, researchRuntime);
+  const tools = overrides.tools ?? new DomainLimbExecutor(ads, researchRuntime, config.ads.goalCaps);
   const runs =
     overrides.runs ??
     (config.env === 'test' || !config.runStoreDir ? new MemoryRunStore(config.env) : new FileRunStore(config.runStoreDir));

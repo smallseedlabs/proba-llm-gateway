@@ -1,0 +1,64 @@
+/**
+ * What a drafted plan must fit before the operator ever sees it, for ANY destination URL:
+ *   - spend: the per-goal caps the Ads domain enforces at launch (same env names, ADS_GOAL_DAILY_CAP and
+ *     ADS_GOAL_LIFETIME_CAP), so the brain drafts inside them instead of drafting a plan Ads will refuse;
+ *   - measurement: metrics that need conversion tracking on the destination (landing_page_views, signups,
+ *     conversions) are only allowed when that tracking is verified; otherwise clicks, ctr or cpc.
+ * The checks return a reason the brain reads on its next loop and fixes itself.
+ */
+
+export interface GoalSpendCaps {
+  /** Max spend per goal per day, in the goal currency. */
+  dailyCap?: number;
+  /** Max total spend per goal, in the goal currency. */
+  lifetimeCap?: number;
+}
+
+/** Ads sets an end date this many days out when a create carries none (ad-domain DEFAULT_CAMPAIGN_DAYS). */
+export const DEFAULT_RUN_DAYS = 7;
+
+/** Metrics a platform can only report when the destination fires a verified pixel / conversion event. */
+export const TRACKING_METRICS: readonly string[] = Object.freeze(['landing_page_views', 'signups', 'conversions']);
+export const UNTRACKED_METRICS: readonly string[] = Object.freeze(['clicks', 'ctr', 'cpc']);
+
+function positive(raw: string | undefined): number | undefined {
+  if (raw === undefined || raw.trim() === '') return undefined;
+  const n = Number(raw.trim());
+  return Number.isFinite(n) && n > 0 ? n : undefined;
+}
+
+export function spendCapsFromEnv(env: NodeJS.ProcessEnv): GoalSpendCaps {
+  const dailyCap = positive(env.ADS_GOAL_DAILY_CAP);
+  const lifetimeCap = positive(env.ADS_GOAL_LIFETIME_CAP);
+  return { ...(dailyCap ? { dailyCap } : {}), ...(lifetimeCap ? { lifetimeCap } : {}) };
+}
+
+export function hasSpendCaps(caps: GoalSpendCaps | undefined): caps is GoalSpendCaps {
+  return Boolean(caps && (caps.dailyCap || caps.lifetimeCap));
+}
+
+/** Largest whole number of days a daily budget can run inside the lifetime cap. */
+export function maxDaysWithin(dailyBudget: number, caps: GoalSpendCaps): number | undefined {
+  if (!caps.lifetimeCap || dailyBudget <= 0) return undefined;
+  return Math.floor((caps.lifetimeCap + 1e-9) / dailyBudget);
+}
+
+/** One line for the run brief so the brain plans inside the caps on its first draft. */
+export function spendCapsBriefText(caps: GoalSpendCaps | undefined, conversionTrackingVerified: boolean): string {
+  const parts: string[] = [];
+  if (hasSpendCaps(caps)) {
+    const daily = caps.dailyCap ? `at most ${caps.dailyCap} per day` : '';
+    const total = caps.lifetimeCap ? `at most ${caps.lifetimeCap} in total` : '';
+    parts.push(
+      `Spend caps (enforced by Ads at launch, per goal, goal currency): ${[daily, total].filter(Boolean).join(' and ')}. ` +
+        `Set plan.dailyBudget and plan.durationDays so dailyBudget <= the daily cap and dailyBudget x durationDays <= the total cap ` +
+        `(no durationDays means ${DEFAULT_RUN_DAYS} days). If the goal budget is above a cap, plan at the cap and say so in plan.reasons.budget.`
+    );
+  }
+  parts.push(
+    conversionTrackingVerified
+      ? 'Measurement: the destination has verified conversion tracking, so any success metric is measurable.'
+      : `Measurement: the destination has no verified conversion tracking, so choose plan.successMetric from ${UNTRACKED_METRICS.join(', ')} (${TRACKING_METRICS.join(', ')} would always read 0).`
+  );
+  return parts.join(' ');
+}

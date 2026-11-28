@@ -95,6 +95,7 @@ export class CatalogPolicyEngine implements PolicyEngine {
         userLandingPageUrl: ctx.userSuppliedInput?.landingPageUrl,
         research: ctx.acceptedResearch,
         rules: ctx.creativeRules,
+        ...(ctx.planRules ? { planRules: ctx.planRules } : {}),
       });
       if (!checked.ok) {
         // user_input here is still non-fatal for the run: the model is told and can fix the draft or ask.

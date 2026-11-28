@@ -1,3 +1,5 @@
+import { DEFAULT_RUN_DAYS, TRACKING_METRICS, UNTRACKED_METRICS, hasSpendCaps, maxDaysWithin, type GoalSpendCaps } from './plan-fit.js';
+
 /**
  * Plan sections the brain may attach to its creative.draft_post card, so the operator approves ONE plan
  * card (copy + targeting + success metric + schedule) and can override any part. Every default carries a
@@ -16,6 +18,10 @@ const REDDIT_LANGUAGES = ['AR', 'CS', 'DA', 'DE', 'EL', 'EN', 'ES', 'FI', 'FR', 
 export interface PlanRules {
   maxCommunities: number;
   maxScheduleDays: number;
+  /** Per-goal spend caps Ads enforces at launch; when set, the plan must carry a dailyBudget that fits them. */
+  spendCaps?: GoalSpendCaps;
+  /** True only when the destination has verified conversion tracking (pixel / conversion events). */
+  conversionTrackingVerified?: boolean;
 }
 export const DEFAULT_PLAN_RULES: PlanRules = Object.freeze({ maxCommunities: PLAN_LOCKS.maxCommunities, maxScheduleDays: PLAN_LOCKS.maxScheduleDays });
 
@@ -37,6 +43,8 @@ export interface CheckedPlan {
   /** Target value of the success metric over the run (e.g. 200 clicks, 1.2 ctr %). */
   successTarget?: number;
   durationDays?: number;
+  /** Daily budget the plan runs at (goal currency); required when spend caps are configured. */
+  dailyBudget?: number;
   reasons: Record<string, string>;
 }
 
@@ -94,7 +102,7 @@ export function checkTargeting(raw: unknown, rules: PlanRules = DEFAULT_PLAN_RUL
 export function checkPlan(raw: unknown, rules: PlanRules = DEFAULT_PLAN_RULES): { ok: true; plan?: CheckedPlan } | { ok: false; reason: string } {
   if (raw === undefined) return { ok: true };
   if (!isRecord(raw)) return { ok: false, reason: 'plan must be an object' };
-  const allowed = new Set(['platform', 'successMetric', 'successTarget', 'durationDays', 'reasons']);
+  const allowed = new Set(['platform', 'successMetric', 'successTarget', 'durationDays', 'dailyBudget', 'reasons']);
   for (const k of Object.keys(raw)) if (!allowed.has(k)) return { ok: false, reason: `plan.${k} is not supported` };
   const platform = raw.platform ?? 'reddit';
   if (typeof platform !== 'string' || !(SUPPORTED_PLAN_PLATFORMS as readonly string[]).includes(platform)) {
@@ -103,6 +111,12 @@ export function checkPlan(raw: unknown, rules: PlanRules = DEFAULT_PLAN_RULES): 
   const typedPlatform = platform as SupportedPlanPlatform;
   if (typeof raw.successMetric !== 'string' || !(SUCCESS_METRICS as readonly string[]).includes(raw.successMetric)) {
     return { ok: false, reason: `plan.successMetric must be one of ${SUCCESS_METRICS.join(', ')}` };
+  }
+  if (TRACKING_METRICS.includes(raw.successMetric) && rules.conversionTrackingVerified !== true) {
+    return {
+      ok: false,
+      reason: `plan.successMetric ${raw.successMetric} needs verified conversion tracking on the destination, which this goal does not have, so it would always read 0; choose ${UNTRACKED_METRICS.join(', ')}`,
+    };
   }
   let successTarget: number | undefined;
   if (raw.successTarget !== undefined) {
@@ -117,6 +131,32 @@ export function checkPlan(raw: unknown, rules: PlanRules = DEFAULT_PLAN_RULES): 
     }
     durationDays = raw.durationDays;
   }
+  let dailyBudget: number | undefined;
+  if (raw.dailyBudget !== undefined) {
+    if (typeof raw.dailyBudget !== 'number' || !Number.isFinite(raw.dailyBudget) || raw.dailyBudget <= 0) {
+      return { ok: false, reason: 'plan.dailyBudget must be a positive number in the goal currency' };
+    }
+    dailyBudget = raw.dailyBudget;
+  }
+  if (hasSpendCaps(rules.spendCaps)) {
+    const caps = rules.spendCaps;
+    if (dailyBudget === undefined) {
+      return { ok: false, reason: `plan.dailyBudget is required: spend caps are ${capsText(caps)} per goal; pick a daily budget inside them` };
+    }
+    if (caps.dailyCap && dailyBudget > caps.dailyCap + 1e-9) {
+      return { ok: false, reason: `plan.dailyBudget ${dailyBudget} is above the daily cap ${caps.dailyCap}; Ads would refuse the launch. Use ${caps.dailyCap} or less` };
+    }
+    const days = durationDays ?? DEFAULT_RUN_DAYS;
+    if (caps.lifetimeCap && dailyBudget * days > caps.lifetimeCap + 1e-9) {
+      const maxDays = maxDaysWithin(dailyBudget, caps) ?? 0;
+      return {
+        ok: false,
+        reason:
+          `plan total ${Number((dailyBudget * days).toFixed(2))} (dailyBudget ${dailyBudget} x ${days} days) is above the total cap ${caps.lifetimeCap}; Ads would refuse the launch. ` +
+          (maxDays >= 1 ? `Use durationDays <= ${maxDays} or a lower dailyBudget` : 'Use a lower dailyBudget'),
+      };
+    }
+  }
   const reasons: Record<string, string> = {};
   if (raw.reasons !== undefined) {
     if (!isRecord(raw.reasons)) return { ok: false, reason: 'plan.reasons must map a field to a short reason' };
@@ -124,5 +164,9 @@ export function checkPlan(raw: unknown, rules: PlanRules = DEFAULT_PLAN_RULES): 
       if (typeof v === 'string' && v.trim()) reasons[k.slice(0, 40)] = v.trim().slice(0, 300);
     }
   }
-  return { ok: true, plan: { platform: typedPlatform, successMetric: raw.successMetric as SuccessMetric, ...(successTarget ? { successTarget } : {}), ...(durationDays ? { durationDays } : {}), reasons } };
+  return { ok: true, plan: { platform: typedPlatform, successMetric: raw.successMetric as SuccessMetric, ...(successTarget ? { successTarget } : {}), ...(durationDays ? { durationDays } : {}), ...(dailyBudget ? { dailyBudget } : {}), reasons } };
+}
+
+function capsText(caps: GoalSpendCaps): string {
+  return [caps.dailyCap ? `${caps.dailyCap}/day` : '', caps.lifetimeCap ? `${caps.lifetimeCap} total` : ''].filter(Boolean).join(' and ');
 }
