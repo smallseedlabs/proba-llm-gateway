@@ -84,3 +84,33 @@ describe('web.read text decoding', () => {
     expect(htmlToText('<p>A &amp;lt; B &pound;5 &amp; C</p>').text).toBe('A &lt; B £5 & C');
   });
 });
+
+describe('currency: a platform minimum in another currency needs a fetched rate', () => {
+  const aed = { meta: { ok: true, currency: 'AED', asOf: '2026-11-29T00:00:00Z', endpoint: 'GET /act_1/minimum_budgets', fields: { min_daily_budget_imp: 3.69 } } };
+  const fx = { 'AED>GBP': { rate: 0.2, asOf: '2026-11-29T00:00:00.000Z', source: 'test feed' } };
+  const entry = (amount: number) => ({ platform: 'meta', source: 'platform_api', field: 'min_daily_budget_imp', minDailyBudget: amount });
+  const run = (amount: number, fxRates: object | undefined, daily = 1.42) =>
+    checkPlan({ ...plan(daily, [entry(amount)]), durationDays: 7 }, rules(ctx({ platformAnswers: aed, currency: 'GBP', ...(fxRates ? { fxRates: fxRates as never } : {}) })));
+
+  it('refuses without an fx.rate result, and refuses the unconverted number', () => {
+    expect(run(0.74, undefined)).toMatchObject({ ok: false, reason: expect.stringContaining('fx.rate') });
+    expect(run(3.69, fx)).toMatchObject({ ok: false });
+  });
+  it('accepts the converted figure and still refuses a cell below it', () => {
+    expect(run(0.74, fx, 1.42).ok).toBe(true);
+    expect(run(0.74, fx, 0.5)).toMatchObject({ ok: false, reason: expect.stringContaining('below that platform') });
+  });
+});
+
+describe('fx.rate', () => {
+  const resolve = async () => ['93.184.216.34'];
+  const feed = (body: unknown, status = 200) => (async () => new Response(JSON.stringify(body), { status })) as unknown as typeof fetch;
+  it('returns a dated rate and never invents one on failure', async () => {
+    const { executeFxRate } = await import('../research/fx-rate.js');
+    const ok = await executeFxRate('aed', 'gbp', { fetchImpl: feed({ result: 'success', time_last_update_utc: 'Sun, 29 Nov 2026 00:02:31 +0000', rates: { GBP: 0.2 } }), resolveAddresses: resolve });
+    expect(ok.fx).toMatchObject({ from: 'AED', to: 'GBP', rate: 0.2, asOf: '2026-11-29T00:02:31.000Z' });
+    expect((await executeFxRate('AED', 'GBP', { fetchImpl: feed({ result: 'success', rates: {} }), resolveAddresses: resolve })).result.ok).toBe(false);
+    expect((await executeFxRate('AED', 'GBP', { fetchImpl: feed({}, 500), resolveAddresses: resolve })).result.ok).toBe(false);
+    expect((await executeFxRate('AED', 'GBP', { baseUrl: 'http://example.com', fetchImpl: feed({}), resolveAddresses: resolve })).result.ok).toBe(false);
+  });
+});

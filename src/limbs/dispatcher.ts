@@ -13,6 +13,7 @@ import { bindingFromCtx, executeGather, lookupCurrentArtifact, type ResearchRunt
 import { normalizeLandingPageUrl } from '../research/input.js';
 import { executeWebSearch } from '../research/web-search.js';
 import { executeWebRead, type ReadPage } from '../research/web-read.js';
+import { executeFxRate } from '../research/fx-rate.js';
 import { fetchHubGoalCostTotal, listHubAssets, recordHubPaidAction, saveHubAsset } from '../media/asset-store.js';
 import { fetchWikimediaStock, generateCreativeMedia, type MediaAspectRatio, type MediaKind, type MediaQuality, type MediaSource } from '../media/provider.js';
 import type { ResearchArtifact } from '../types/research.js';
@@ -98,6 +99,14 @@ export class DomainLimbExecutor implements LimbExecutor {
         const keys = Object.keys(pages);
         for (const k of keys.slice(0, Math.max(0, keys.length - 8))) delete pages[k];
         ctx.domainState.readPages = pages;
+      }
+      return result;
+    }
+    if (call.verb.name === 'fx.rate') {
+      const { result, fx } = await executeFxRate(String(call.args.from ?? ''), String(call.args.to ?? ''));
+      if (fx) {
+        const known = (isRecord(ctx.domainState.fxRates) ? ctx.domainState.fxRates : {}) as Record<string, unknown>;
+        ctx.domainState.fxRates = { ...known, [`${fx.from}>${fx.to}`]: fx };
       }
       return result;
     }

@@ -40,6 +40,8 @@ export interface MinimumsContext {
   readPages: Readonly<Record<string, { retrievedAt: string; text: string } | undefined>>;
   /** True once web.search or web.read ran this run. */
   searched: boolean;
+  /** Dated rates fetched with fx.rate this run, keyed 'FROM>TO'. */
+  fxRates?: Readonly<Record<string, { rate: number; asOf: string; source: string } | undefined>>;
   /** Plan currency, so an API/quoted amount is compared in the same currency. */
   currency?: string;
 }
@@ -307,14 +309,17 @@ function checkMinimums(
       if (typeof amount !== 'number' || !Number.isFinite(amount) || amount < 0) return { ok: false, reason: `plan.minimums ${platform}: minDailyBudget must be a number taken from the ads.platform_minimums result` };
       const field = typeof e.field === 'string' ? e.field : undefined;
       const values = field ? (field in ans.fields ? [ans.fields[field]!] : []) : Object.values(ans.fields);
-      if (!values.some((v) => Math.abs(v - amount) < 0.005)) {
-        return { ok: false, reason: `plan.minimums ${platform}: ${amount} is not one of the values ads.platform_minimums returned (${Object.entries(ans.fields).map(([k, v]) => `${k}=${v}`).join(', ')}); copy the field for your objective exactly` };
+      const mismatch = !!(ctx.currency && ans.currency && ctx.currency.toUpperCase() !== ans.currency.toUpperCase());
+      const fx = mismatch ? ctx.fxRates?.[`${ans.currency!.toUpperCase()}>${ctx.currency!.toUpperCase()}`] : undefined;
+      if (mismatch && !fx) {
+        return { ok: false, reason: `plan.minimums ${platform}: the platform reported ${ans.currency} but the goal currency is ${ctx.currency}; get a dated rate with fx.rate (from ${ans.currency} to ${ctx.currency}) and list the converted figure` };
       }
-      if (ctx.currency && ans.currency && ctx.currency.toUpperCase() !== ans.currency.toUpperCase()) {
-        return { ok: false, reason: `plan.minimums ${platform}: the platform reported ${ans.currency} but the goal currency is ${ctx.currency}; say how you converted or plan in the account currency` };
+      const rate = fx?.rate ?? 1;
+      if (!values.some((v) => Math.abs(v * rate - amount) <= (mismatch ? 0.01 : 0.005))) {
+        return { ok: false, reason: `plan.minimums ${platform}: ${amount} is not one of the values ads.platform_minimums returned${mismatch ? ` converted at the fx.rate ${rate}` : ''} (${Object.entries(ans.fields).map(([k, v]) => `${k}=${v}`).join(', ')}); copy the field for your objective exactly` };
       }
-      out.push({ platform, minDailyBudget: amount, ...(ans.currency ? { currency: ans.currency } : {}), source: 'platform_api', ...(field ? { field } : {}), ...(ans.asOf ? { asOf: ans.asOf } : {}), ...(note ? { note } : {}) });
-      evidence.push({ decision: 'budget', source: 'metrics', ref: `ads.platform_minimums:${platform}`, note: `${platform} reports a minimum of ${ans.currency ?? ''} ${amount}/day per ad set${field ? ` (${field})` : ''} via ${ans.endpoint ?? 'its API'}, ${ans.asOf ?? 'this run'}` });
+      out.push({ platform, minDailyBudget: amount, ...((mismatch ? ctx.currency : ans.currency) ? { currency: (mismatch ? ctx.currency : ans.currency)! } : {}), ...(mismatch ? { sourceCurrency: ans.currency! } : {}), source: 'platform_api', ...(field ? { field } : {}), ...(ans.asOf ? { asOf: ans.asOf } : {}), ...(note ? { note } : {}) });
+      evidence.push({ decision: 'budget', source: 'metrics', ref: `ads.platform_minimums:${platform}`, note: `${platform} reports a minimum of ${mismatch ? `${ctx.currency} ${amount} (converted from ${ans.currency} at ${fx!.rate}, ${fx!.source}, ${fx!.asOf.slice(0, 10)})` : `${ans.currency ?? ''} ${amount}`}/day per ad set${field ? ` (${field})` : ''} via ${ans.endpoint ?? 'its API'}, ${ans.asOf ?? 'this run'}` });
     } else if (e.source === 'research') {
       const url = typeof e.url === 'string' ? e.url : '';
       const page = ctx.readPages[url];

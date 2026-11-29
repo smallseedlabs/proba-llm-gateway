@@ -448,6 +448,8 @@ async function dispatchTools(
               minimumsContext: {
                 platformAnswers: (record.domainState.platformMinimums ?? {}) as MinimumsContext['platformAnswers'],
                 readPages: (record.domainState.readPages ?? {}) as MinimumsContext['readPages'],
+                fxRates: (record.domainState.fxRates ?? {}) as NonNullable<MinimumsContext['fxRates']>,
+                ...(request.goalSpendCaps?.currency ? { currency: request.goalSpendCaps.currency } : {}),
                 searched: record.domainState.webSearched === true || Object.keys((record.domainState.readPages ?? {}) as object).length > 0,
               },
             },
