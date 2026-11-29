@@ -148,7 +148,7 @@ function summarizeStaleToolContent(content: string): string {
       if (parsed[k] !== undefined) summary[k] = parsed[k];
     }
     const src = data ?? parsed;
-    for (const k of ['url', 'title', 'platform', 'matches', 'find', 'artifactId']) {
+    for (const k of ['url', 'title', 'platform', 'currency', 'minimums', 'rate', 'from', 'to', 'matches', 'find', 'artifactId']) {
       if (src[k] !== undefined) summary[k] = src[k];
     }
     if (Array.isArray(src.findings)) {
@@ -182,7 +182,7 @@ export function compactMessagesForLlm(messages: readonly LlmMessage[], keepRecen
   }
   const keepSet = new Set(toolIndices.slice(-keepRecentTools));
   return messages.map((m, idx) => {
-    if (m.role === 'tool' && !keepSet.has(idx) && typeof m.content === 'string' && m.content.length > 400) {
+    if (m.role === 'tool' && !keepSet.has(idx) && typeof m.content === 'string' && m.content.length > 1200) {
       return { ...m, content: summarizeStaleToolContent(m.content) };
     }
     if (m.role === 'assistant' && idx !== lastAssistantIdx && 'reasoningContent' in m && m.reasoningContent !== undefined) {
