@@ -3,9 +3,9 @@ import { assertResolvedPublic, parsePublicHttpUrl, UnsafeUrlError } from './ssrf
 
 export const WEB_READ_MAX_BYTES = 1_500_000;
 export const WEB_READ_TEXT_CAP = 40_000;
-const HEAD_CHARS = 1_500;
+const HEAD_CHARS = 1_000;
 const WINDOW = 450;
-const MAX_WINDOWS = 6;
+const MAX_WINDOWS = 4;
 const MAX_REDIRECTS = 3;
 
 export interface WebReadOptions {
@@ -103,7 +103,7 @@ export async function executeWebRead(
           url: page.url,
           title,
           retrievedAt,
-          head: text.slice(0, HEAD_CHARS),
+          head: text.slice(0, excerpts.length > 0 ? 500 : HEAD_CHARS),
           ...(needle ? { find: needle, matches: excerpts.length, excerpts } : {}),
           note: 'Quote text verbatim from head/excerpts when citing; a quote that is not on this page is refused.',
         },

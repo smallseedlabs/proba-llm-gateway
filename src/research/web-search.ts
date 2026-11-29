@@ -38,7 +38,7 @@ export function parseBingRss(xml: string, maxResults: number): WebSearchResult[]
 
     const title = decodeXmlEntities(titleMatch?.[1] ?? '');
     const url = decodeXmlEntities(linkMatch?.[1] ?? '');
-    const snippet = decodeXmlEntities(descMatch?.[1] ?? '');
+    const snippet = decodeXmlEntities(descMatch?.[1] ?? '').slice(0, 280);
     if (!title || !/^https?:\/\//i.test(url)) continue;
     results.push({ title, url, snippet });
   }

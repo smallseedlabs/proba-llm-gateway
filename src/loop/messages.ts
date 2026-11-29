@@ -133,6 +133,67 @@ export function refreshSystem(
   return [{ role: 'system', content: system }, ...rest];
 }
 
+function summarizeStaleToolContent(content: string): string {
+  try {
+    const parsed = JSON.parse(content) as Record<string, unknown>;
+    if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) {
+      return `${content.slice(0, 300)}…`;
+    }
+    const data =
+      typeof parsed.data === 'object' && parsed.data !== null && !Array.isArray(parsed.data)
+        ? (parsed.data as Record<string, unknown>)
+        : undefined;
+    const summary: Record<string, unknown> = { compacted: true };
+    for (const k of ['ok', 'code', 'message', 'error', 'cached']) {
+      if (parsed[k] !== undefined) summary[k] = parsed[k];
+    }
+    const src = data ?? parsed;
+    for (const k of ['url', 'title', 'platform', 'currency', 'minimums', 'rate', 'from', 'to', 'matches', 'find', 'artifactId']) {
+      if (src[k] !== undefined) summary[k] = src[k];
+    }
+    if (Array.isArray(src.findings)) {
+      summary.findingIds = src.findings
+        .map((f) => (typeof f === 'object' && f !== null ? (f as { id?: unknown }).id : undefined))
+        .filter((id): id is string => typeof id === 'string');
+    }
+    if (Array.isArray(src.sources)) {
+      summary.sourceIds = src.sources
+        .map((s) => (typeof s === 'object' && s !== null ? (s as { sourceId?: unknown }).sourceId : undefined))
+        .filter((id): id is string => typeof id === 'string');
+    }
+    if (typeof src.note === 'string') summary.note = src.note.slice(0, 160);
+    return JSON.stringify(summary);
+  } catch {
+    return `${content.slice(0, 300)}…`;
+  }
+}
+
+/**
+ * Compact stale tool payloads and older assistant reasoningContent before sending to the LLM,
+ * keeping full payloads for the most recent `keepRecentTools` tool messages while preserving
+ * `record.messages` untouched for audit/replay.
+ */
+export function compactMessagesForLlm(messages: readonly LlmMessage[], keepRecentTools = 2): LlmMessage[] {
+  const toolIndices: number[] = [];
+  let lastAssistantIdx = -1;
+  for (let i = 0; i < messages.length; i += 1) {
+    if (messages[i]?.role === 'tool') toolIndices.push(i);
+    if (messages[i]?.role === 'assistant') lastAssistantIdx = i;
+  }
+  const keepSet = new Set(toolIndices.slice(-keepRecentTools));
+  return messages.map((m, idx) => {
+    if (m.role === 'tool' && !keepSet.has(idx) && typeof m.content === 'string' && m.content.length > 1200) {
+      return { ...m, content: summarizeStaleToolContent(m.content) };
+    }
+    if (m.role === 'assistant' && idx !== lastAssistantIdx && 'reasoningContent' in m && m.reasoningContent !== undefined) {
+      const rest = { ...m };
+      delete rest.reasoningContent;
+      return rest;
+    }
+    return m;
+  });
+}
+
 export function offeredTools(
   limbFilter?: (name: string) => boolean
 ): Array<{ name: string; description: string; parameters: Record<string, unknown> }> {

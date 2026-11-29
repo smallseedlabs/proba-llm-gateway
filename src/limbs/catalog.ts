@@ -307,7 +307,7 @@ export const VERB_CATALOG: readonly VerbDefinition[] = [
     verb: 'draft_post',
     name: 'creative.draft_post',
     description:
-      'Propose a campaign plan & creative card (copy + visual media + CTA + optional targeting + plan defaults) for either reddit or meta (Facebook & Instagram) from the goal, the operator page and the ACCEPTED research. For reddit: write plain, specific post copy. For meta: craft visual-first creative (concise primary text <= 125 chars, punchy headline <= 40 chars, imageUrl or videoUrl, ctaType, and visualBrief). When the goal or connected ad accounts include Meta or multiple platforms, propose plan.platform accordingly (and draft separate cards for reddit and meta when targeting both). Never invent URLs or ungrounded factual claims.',
+      'Propose a campaign plan & creative card (copy + visual media + CTA + optional targeting + plan defaults) for either reddit or meta (Facebook & Instagram) from the goal, the operator page and the ACCEPTED research. For reddit: write plain, specific post copy. For meta: craft visual-first creative (headline, body, imageUrl or videoUrl, ctaType, and visualBrief). When the goal or connected ad accounts include Meta or multiple platforms, propose plan.platform accordingly (and draft separate cards for reddit and meta when targeting both). Never invent URLs or ungrounded factual claims.',
     parameters: {
       type: 'object',
       additionalProperties: false,
@@ -343,7 +343,7 @@ export const VERB_CATALOG: readonly VerbDefinition[] = [
         ctaType: {
           type: 'string',
           enum: ['LEARN_MORE', 'WATCH_NOW', 'VIEW_MORE', 'SIGN_UP', 'SHOP_NOW', 'GET_QUOTE', 'DOWNLOAD', 'SUBSCRIBE', 'APPLY_NOW'],
-          description: 'Call-to-action button for visual/Meta/Reddit ads (default LEARN_MORE).',
+          description: 'Call-to-action button for visual/Meta/Reddit ads.',
         },
         visualBrief: {
           type: 'string',

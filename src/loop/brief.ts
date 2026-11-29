@@ -68,15 +68,17 @@ export function runBriefText(request: HubRunRequest | undefined, facts: RunBrief
       ? `Connected ad platforms in this workspace: ${connected.join(', ')}.`
       : '',
     url
-      ? `Landing page: ${url} (operator-supplied).`
+      ? `Landing page: ${url} (operator-supplied). Goal title/description is valid operator intent.`
       : 'Landing page: none supplied. Ask the operator for their landingPageUrl before calling research.gather or ads.create_campaign; never invent or default a URL.',
     creativeLine(request),
     GROUNDING,
     'You choose these yourself and put them on the creative.draft_post card (plan + targeting); the operator can override any of it.',
     'Invariants: match ads.create_campaign currency to the goal/workspace caps currency in context. Ads creates every campaign PAUSED with a lifetime cap and an end date; ' +
       'after a create succeeds say it was created paused and that nothing delivers or spends until it is activated; never call a paused campaign live. ' +
-      'The operator only provided the goal and the lifetime TOTAL. You decide platforms, how many campaigns/cells, per-cell budgets, targeting, copy and creatives; do not invent product floors or ask the operator for those. Set lifetimeBudget = dailyBudget x the plan durationDays (7 when the plan has none). plan.dailyBudget is the total divided by durationDays, split across cells; the sum of cell lifetimes must stay <= the total (never raise the total). Each plan.cells entry is one campaign at exactly that platform and dailyBudget; platform minimums are learned with ads.platform_minimums (convert currency with fx.rate when the account currency differs from the goal currency) and web.search + web.read when a platform reports none, and listed in plan.minimums, never assumed; if a platform minimum truly cannot be found after trying, list it as source unavailable with a note, keep confidence low, say so on the card, and continue with what is known instead of stopping; ' +
-      'create stage-1 cells one ads.create_campaign call at a time; stage-2 cells only when the Hub asks for that expansion. If a platform rejects its create, do not retry it with other values; keep the other cells and say which platform rejected it and why.',
+      'The operator only provided the goal and the lifetime TOTAL. You decide platforms, durationDays, how many campaigns/cells, per-cell budgets, targeting, copy and creatives; do not invent numbers or ask the operator for those. ' +
+      'Schema/caps: lifetimeBudget = dailyBudget x durationDays; sum(cell lifetimes) <= total and dailyBudget <= dailyCap. ' +
+      'Record platform minimums learned from ads.platform_minimums (with fx.rate when account currency differs) or web.search + web.read in plan.minimums (or source: unavailable with confidence: low if none is available). ' +
+      'Create stage-1 cells one ads.create_campaign call at a time; stage-2 cells only when Hub requests expansion. If a platform rejects a create, do not retry with invented values; report which platform rejected it and why.',
     facts.planFit ?? '',
     'Metrics: come from the Hub analytics review (the analytics section of your context), not from a tool you call.',
     facts.review ? `[review]\n${facts.review}` : '',
@@ -105,6 +107,8 @@ export function runBudgetText(b: RunBudgetView): string {
   const lines = [`[run budget] Loop ${b.iteration} of at most ${b.maxIterations}; ${b.toolCalls} of ${b.maxToolCalls} tool calls used; ${tokens}.`];
   if (b.iteration >= b.maxIterations) {
     lines.push('This is the last loop the budget allows: respond with the most useful answer you have now, and say what is still unknown.');
+  } else if (b.toolCalls >= 8) {
+    lines.push('Avoid repeating unsuccessful web lookups; proceed with verified data and mark unfound items unavailable.');
   }
   return lines.join('\n');
 }
