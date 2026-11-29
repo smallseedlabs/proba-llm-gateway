@@ -242,7 +242,7 @@ export function checkPlan(raw: unknown, rules: PlanRules = DEFAULT_PLAN_RULES): 
   let minimums: PlanMinimum[] | undefined;
   if (rules.minimumsContext) {
     const effectiveCells = cells ?? (dailyBudget !== undefined ? [{ platform: typedPlatform, dailyBudget }] : []);
-    const checked = checkMinimums(raw.minimums, effectiveCells, grounding.confidence, rules.minimumsContext);
+    const checked = checkMinimums(raw.minimums, effectiveCells, grounding.confidence, rules.minimumsContext, raw.successMetric as SuccessMetric);
     if (!checked.ok) return checked;
     minimums = checked.minimums;
     for (const e of checked.evidence) if (grounding.evidence.length < 12) grounding.evidence.push(e);
@@ -251,7 +251,7 @@ export function checkPlan(raw: unknown, rules: PlanRules = DEFAULT_PLAN_RULES): 
   if (raw.reasons !== undefined) {
     if (!isRecord(raw.reasons)) return { ok: false, reason: 'plan.reasons must map a field to a short reason' };
     for (const [k, v] of Object.entries(raw.reasons).slice(0, 12)) {
-      if (typeof v === 'string' && v.trim()) reasons[k.slice(0, 40)] = v.trim().slice(0, 300);
+      if (typeof v === 'string' && v.trim()) reasons[k.slice(0, 40)] = v.trim().slice(0, 600);
     }
   }
   return { ok: true, plan: { platform: typedPlatform, successMetric: raw.successMetric as SuccessMetric, ...(successTarget ? { successTarget } : {}), ...(durationDays ? { durationDays } : {}), ...(dailyBudget ? { dailyBudget } : {}), ...(cells && (cells.length > 1 || cells.some((c) => c.stage === 2)) ? { cells } : {}), ...(grounding.evidence.length ? { evidence: grounding.evidence } : {}), ...(grounding.confidence ? { confidence: grounding.confidence } : {}), ...(minimums?.length ? { minimums } : {}), reasons } };
@@ -266,7 +266,8 @@ function checkMinimums(
   rawMin: unknown,
   cells: ReadonlyArray<{ platform: SupportedPlanPlatform; dailyBudget: number }>,
   confidence: 'low' | 'medium' | 'high' | undefined,
-  ctx: MinimumsContext
+  ctx: MinimumsContext,
+  successMetric?: SuccessMetric
 ): { ok: true; minimums: PlanMinimum[]; evidence: PlanEvidence[] } | { ok: false; reason: string } {
   const entries = Array.isArray(rawMin) ? rawMin : [];
   if (rawMin !== undefined && !Array.isArray(rawMin)) return { ok: false, reason: 'plan.minimums must be a list' };
@@ -286,6 +287,18 @@ function checkMinimums(
       const amount = e.minDailyBudget;
       if (typeof amount !== 'number' || !Number.isFinite(amount) || amount < 0) return { ok: false, reason: `plan.minimums ${platform}: minDailyBudget must be a number taken from the ads.platform_minimums result` };
       const field = typeof e.field === 'string' ? e.field : undefined;
+      if (
+        platform === 'meta' &&
+        (successMetric === 'clicks' || successMetric === 'ctr' || successMetric === 'cpc') &&
+        typeof ans.fields.min_daily_budget_high_freq === 'number' &&
+        field &&
+        field !== 'min_daily_budget_high_freq'
+      ) {
+        return {
+          ok: false,
+          reason: `plan.minimums meta: ${successMetric} (LINK_CLICKS) uses min_daily_budget_high_freq (${ans.fields.min_daily_budget_high_freq} ${ans.currency ?? ''}/day), not ${field}; update plan.minimums and reshape durationDays or objective so the cell clears it`,
+        };
+      }
       const values = field ? (field in ans.fields ? [ans.fields[field]!] : []) : Object.values(ans.fields);
       const mismatch = !!(ctx.currency && ans.currency && ctx.currency.toUpperCase() !== ans.currency.toUpperCase());
       const fx = mismatch ? ctx.fxRates?.[`${ans.currency!.toUpperCase()}>${ctx.currency!.toUpperCase()}`] : undefined;
