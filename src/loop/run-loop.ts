@@ -1,5 +1,5 @@
 import { contextItemRefs } from './messages.js';
-import { DEFAULT_PLAN_RULES } from '../limbs/plan-sections.js';
+import { DEFAULT_PLAN_RULES, type MinimumsContext } from '../limbs/plan-sections.js';
 import { hasSpendCaps, mergeSpendCaps, spendCapsBriefText } from '../limbs/plan-fit.js';
 import { randomUUID } from 'node:crypto';
 import {
@@ -445,6 +445,11 @@ async function dispatchTools(
               ...(hasSpendCaps(mergeSpendCaps(deps.config.ads?.goalCaps ?? {}, request.goalSpendCaps)) ? { spendCaps: mergeSpendCaps(deps.config.ads?.goalCaps ?? {}, request.goalSpendCaps) } : {}),
               conversionTrackingVerified: request.userSuppliedInput?.conversionTracking?.verified === true,
               ...(exampleRefs ? { exampleIds: exampleRefs } : {}),
+              minimumsContext: {
+                platformAnswers: (record.domainState.platformMinimums ?? {}) as MinimumsContext['platformAnswers'],
+                readPages: (record.domainState.readPages ?? {}) as MinimumsContext['readPages'],
+                searched: record.domainState.webSearched === true || Object.keys((record.domainState.readPages ?? {}) as object).length > 0,
+              },
             },
           }
         : {}),

@@ -9,7 +9,7 @@
  */
 
 import { ToolRefusedError } from '../../errors.js';
-import type { AdsDomainAction, AdsDomainPort, AdsDomainResult, AdsValidateQuery, AdsValidateResult } from '../../ports/ads.js';
+import type { AdsDomainAction, AdsDomainPort, AdsDomainResult, AdsPlatformMinimums, AdsPlatformMinimumsQuery, AdsValidateQuery, AdsValidateResult } from '../../ports/ads.js';
 import type { LlmServiceTokenSigner } from '../../ports/token-signer.js';
 import { assertAllowedBaseUrl, trimBaseUrl } from '../../http/allowlist.js';
 import { adsPreflightReportSchema, type AdsPreflightQuery, type AdsPreflightReport } from '../../types/preflight.js';
@@ -17,6 +17,7 @@ import { adsPreflightReportSchema, type AdsPreflightQuery, type AdsPreflightRepo
 export const ADS_ACTION_PATH = '/v1/campaign-actions';
 export const ADS_PREFLIGHT_PATH = '/v1/preflight';
 export const ADS_VALIDATE_PATH = '/v1/campaign-validate';
+export const ADS_MINIMUMS_PATH = '/v1/platform-minimums';
 
 export interface HttpAdsDomainOptions {
   baseUrl: string;
@@ -143,6 +144,40 @@ export class HttpAdsDomain implements AdsDomainPort {
       };
     } catch (err) {
       return { ok: false, code: 'ads_unreachable', message: err instanceof Error ? err.message : 'Ads domain unreachable' };
+    } finally {
+      clearTimeout(timer);
+      query.signal?.removeEventListener('abort', onOuter);
+    }
+  }
+
+  async platformMinimums(query: AdsPlatformMinimumsQuery): Promise<AdsPlatformMinimums> {
+    const token = await this.signer.mint();
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), this.timeoutMs);
+    const onOuter = () => controller.abort();
+    query.signal?.addEventListener('abort', onOuter, { once: true });
+    try {
+      const response = await this.fetchImpl(`${this.baseUrl}${ADS_MINIMUMS_PATH}`, {
+        method: 'POST',
+        headers: {
+          authorization: `Bearer ${token}`,
+          'content-type': 'application/json',
+          accept: 'application/json',
+          ...(query.traceId ? { 'x-trace-id': query.traceId } : {}),
+        },
+        body: JSON.stringify({ workspaceId: query.workspaceId, userId: query.userId, ...(query.goalId ? { goalId: query.goalId } : {}), platform: query.platform }),
+        signal: controller.signal,
+      });
+      const body = (await response.json().catch(() => undefined)) as Record<string, unknown> | undefined;
+      if (response.ok && body && typeof body.ok === 'boolean' && typeof body.platform === 'string') return body as unknown as AdsPlatformMinimums;
+      return {
+        ok: false,
+        platform: query.platform,
+        code: typeof body?.error === 'string' ? body.error : `http_${response.status}`,
+        message: response.status === 404 ? 'Ads domain has no /v1/platform-minimums yet' : typeof body?.message === 'string' ? body.message : `Ads domain returned HTTP ${response.status}`,
+      };
+    } catch (err) {
+      return { ok: false, platform: query.platform, code: 'ads_unreachable', message: err instanceof Error ? err.message : 'Ads domain unreachable' };
     } finally {
       clearTimeout(timer);
       query.signal?.removeEventListener('abort', onOuter);

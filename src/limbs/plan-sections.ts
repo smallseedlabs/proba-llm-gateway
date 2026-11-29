@@ -26,6 +26,40 @@ export interface PlanRules {
   researchFindingIds?: readonly string[];
   /** Context item refs (source:id) present in this run: the only example refs plan.evidence may cite. */
   exampleIds?: readonly string[];
+  /**
+   * When set, every platform in the plan needs a plan.minimums entry backed by what this run's tools really returned:
+   * the platform's own answer (ads.platform_minimums) or a page the run read (web.read) whose quote contains the number.
+   */
+  minimumsContext?: MinimumsContext;
+}
+
+export interface MinimumsContext {
+  /** ads.platform_minimums answers by platform, including "this platform exposes none". */
+  platformAnswers: Readonly<Record<string, { ok: boolean; currency?: string; asOf?: string; endpoint?: string; fields?: Record<string, number> } | undefined>>;
+  /** Pages read with web.read this run, by url. */
+  readPages: Readonly<Record<string, { retrievedAt: string; text: string } | undefined>>;
+  /** True once web.search or web.read ran this run. */
+  searched: boolean;
+  /** Plan currency, so an API/quoted amount is compared in the same currency. */
+  currency?: string;
+}
+
+export interface PlanMinimum {
+  platform: SupportedPlanPlatform;
+  /** Minimum daily budget per ad set in the plan currency; absent only when source is 'unavailable'. */
+  minDailyBudget?: number;
+  currency?: string;
+  source: 'platform_api' | 'research' | 'unavailable';
+  /** platform_api: the platform's own field name the number came from. */
+  field?: string;
+  /** research: the page read this run, a verbatim quote from it, and the amount as printed there. */
+  url?: string;
+  quote?: string;
+  sourceAmount?: number;
+  sourceCurrency?: string;
+  /** Set by the checker from the tool result (never by the model). */
+  asOf?: string;
+  note?: string;
 }
 export const DEFAULT_PLAN_RULES: PlanRules = Object.freeze({ maxCommunities: PLAN_LOCKS.maxCommunities, maxScheduleDays: PLAN_LOCKS.maxScheduleDays });
 
@@ -55,6 +89,8 @@ export interface CheckedPlan {
   evidence?: PlanEvidence[];
   /** The brain's confidence in the plan; low when it had no relevant examples. */
   confidence?: 'low' | 'medium' | 'high';
+  /** Platform minimums the plan was checked against (each backed by a tool result from this run). */
+  minimums?: PlanMinimum[];
   reasons: Record<string, string>;
 }
 
@@ -141,7 +177,7 @@ export function checkTargeting(raw: unknown, rules: PlanRules = DEFAULT_PLAN_RUL
 export function checkPlan(raw: unknown, rules: PlanRules = DEFAULT_PLAN_RULES): { ok: true; plan?: CheckedPlan } | { ok: false; reason: string } {
   if (raw === undefined) return { ok: true };
   if (!isRecord(raw)) return { ok: false, reason: 'plan must be an object' };
-  const allowed = new Set(['platform', 'successMetric', 'successTarget', 'durationDays', 'dailyBudget', 'cells', 'evidence', 'confidence', 'reasons']);
+  const allowed = new Set(['platform', 'successMetric', 'successTarget', 'durationDays', 'dailyBudget', 'cells', 'evidence', 'confidence', 'minimums', 'reasons']);
   for (const k of Object.keys(raw)) if (!allowed.has(k)) return { ok: false, reason: `plan.${k} is not supported` };
   const platform = raw.platform ?? 'reddit';
   if (typeof platform !== 'string' || !(SUPPORTED_PLAN_PLATFORMS as readonly string[]).includes(platform)) {
@@ -223,6 +259,14 @@ export function checkPlan(raw: unknown, rules: PlanRules = DEFAULT_PLAN_RULES): 
   }
   const grounding = checkGrounding(raw.evidence, raw.confidence, rules.researchFindingIds, rules.exampleIds);
   if (!grounding.ok) return grounding;
+  let minimums: PlanMinimum[] | undefined;
+  if (rules.minimumsContext) {
+    const effectiveCells = cells ?? (dailyBudget !== undefined ? [{ platform: typedPlatform, dailyBudget }] : []);
+    const checked = checkMinimums(raw.minimums, effectiveCells, grounding.confidence, rules.minimumsContext);
+    if (!checked.ok) return checked;
+    minimums = checked.minimums;
+    for (const e of checked.evidence) if (grounding.evidence.length < 12) grounding.evidence.push(e);
+  }
   const reasons: Record<string, string> = {};
   if (raw.reasons !== undefined) {
     if (!isRecord(raw.reasons)) return { ok: false, reason: 'plan.reasons must map a field to a short reason' };
@@ -230,7 +274,92 @@ export function checkPlan(raw: unknown, rules: PlanRules = DEFAULT_PLAN_RULES): 
       if (typeof v === 'string' && v.trim()) reasons[k.slice(0, 40)] = v.trim().slice(0, 300);
     }
   }
-  return { ok: true, plan: { platform: typedPlatform, successMetric: raw.successMetric as SuccessMetric, ...(successTarget ? { successTarget } : {}), ...(durationDays ? { durationDays } : {}), ...(dailyBudget ? { dailyBudget } : {}), ...(cells && (cells.length > 1 || cells.some((c) => c.stage === 2)) ? { cells } : {}), ...(grounding.evidence.length ? { evidence: grounding.evidence } : {}), ...(grounding.confidence ? { confidence: grounding.confidence } : {}), reasons } };
+  return { ok: true, plan: { platform: typedPlatform, successMetric: raw.successMetric as SuccessMetric, ...(successTarget ? { successTarget } : {}), ...(durationDays ? { durationDays } : {}), ...(dailyBudget ? { dailyBudget } : {}), ...(cells && (cells.length > 1 || cells.some((c) => c.stage === 2)) ? { cells } : {}), ...(grounding.evidence.length ? { evidence: grounding.evidence } : {}), ...(grounding.confidence ? { confidence: grounding.confidence } : {}), ...(minimums?.length ? { minimums } : {}), reasons } };
+}
+
+/**
+ * Invariant (not marketing logic): before budgets are allocated, each platform's minimum must be KNOWN from a tool
+ * result of this run (the platform's own API answer, or a page the run read with a verbatim quote), or the run must
+ * show it tried both and could not find one. A cell never runs below a known platform minimum.
+ */
+function checkMinimums(
+  rawMin: unknown,
+  cells: ReadonlyArray<{ platform: SupportedPlanPlatform; dailyBudget: number }>,
+  confidence: 'low' | 'medium' | 'high' | undefined,
+  ctx: MinimumsContext
+): { ok: true; minimums: PlanMinimum[]; evidence: PlanEvidence[] } | { ok: false; reason: string } {
+  const entries = Array.isArray(rawMin) ? rawMin : [];
+  if (rawMin !== undefined && !Array.isArray(rawMin)) return { ok: false, reason: 'plan.minimums must be a list' };
+  const out: PlanMinimum[] = [];
+  const evidence: PlanEvidence[] = [];
+  const norm = (t: string) => t.toLowerCase().replace(/\s+/g, ' ').trim();
+  for (const e of entries) {
+    if (!isRecord(e) || typeof e.platform !== 'string' || !(SUPPORTED_PLAN_PLATFORMS as readonly string[]).includes(e.platform)) {
+      return { ok: false, reason: 'each plan.minimums entry needs a platform' };
+    }
+    const platform = e.platform as SupportedPlanPlatform;
+    if (out.some((m) => m.platform === platform)) return { ok: false, reason: `plan.minimums lists ${platform} twice` };
+    const note = typeof e.note === 'string' ? e.note.trim().slice(0, 300) : undefined;
+    if (e.source === 'platform_api') {
+      const ans = ctx.platformAnswers[platform];
+      if (!ans || ans.ok !== true || !ans.fields) return { ok: false, reason: `plan.minimums ${platform}: call ads.platform_minimums for ${platform} first; it has not returned a minimum in this run` };
+      const amount = e.minDailyBudget;
+      if (typeof amount !== 'number' || !Number.isFinite(amount) || amount < 0) return { ok: false, reason: `plan.minimums ${platform}: minDailyBudget must be a number taken from the ads.platform_minimums result` };
+      const field = typeof e.field === 'string' ? e.field : undefined;
+      const values = field ? (field in ans.fields ? [ans.fields[field]!] : []) : Object.values(ans.fields);
+      if (!values.some((v) => Math.abs(v - amount) < 0.005)) {
+        return { ok: false, reason: `plan.minimums ${platform}: ${amount} is not one of the values ads.platform_minimums returned (${Object.entries(ans.fields).map(([k, v]) => `${k}=${v}`).join(', ')}); copy the field for your objective exactly` };
+      }
+      if (ctx.currency && ans.currency && ctx.currency.toUpperCase() !== ans.currency.toUpperCase()) {
+        return { ok: false, reason: `plan.minimums ${platform}: the platform reported ${ans.currency} but the goal currency is ${ctx.currency}; say how you converted or plan in the account currency` };
+      }
+      out.push({ platform, minDailyBudget: amount, ...(ans.currency ? { currency: ans.currency } : {}), source: 'platform_api', ...(field ? { field } : {}), ...(ans.asOf ? { asOf: ans.asOf } : {}), ...(note ? { note } : {}) });
+      evidence.push({ decision: 'budget', source: 'metrics', ref: `ads.platform_minimums:${platform}`, note: `${platform} reports a minimum of ${ans.currency ?? ''} ${amount}/day per ad set${field ? ` (${field})` : ''} via ${ans.endpoint ?? 'its API'}, ${ans.asOf ?? 'this run'}` });
+    } else if (e.source === 'research') {
+      const url = typeof e.url === 'string' ? e.url : '';
+      const page = ctx.readPages[url];
+      if (!page) return { ok: false, reason: `plan.minimums ${platform}: read ${url || 'the source page'} with web.read in this run before citing it` };
+      const quote = typeof e.quote === 'string' ? e.quote.trim() : '';
+      if (quote.length < 8 || !norm(page.text).includes(norm(quote))) return { ok: false, reason: `plan.minimums ${platform}: the quote is not verbatim text on the page you read; copy it from the web.read excerpt` };
+      const sourceAmount = e.sourceAmount;
+      if (typeof sourceAmount !== 'number' || !Number.isFinite(sourceAmount) || sourceAmount < 0) return { ok: false, reason: `plan.minimums ${platform}: sourceAmount must be the number as printed in the quote` };
+      const printed = [String(sourceAmount), sourceAmount.toFixed(2)];
+      if (!printed.some((p) => quote.includes(p))) return { ok: false, reason: `plan.minimums ${platform}: the quote does not contain ${sourceAmount}` };
+      const amount = e.minDailyBudget;
+      if (typeof amount !== 'number' || !Number.isFinite(amount) || amount < 0) return { ok: false, reason: `plan.minimums ${platform}: minDailyBudget must be a number in the goal currency` };
+      const sourceCurrency = typeof e.sourceCurrency === 'string' ? e.sourceCurrency.toUpperCase().slice(0, 3) : undefined;
+      if ((!sourceCurrency || sourceCurrency === (ctx.currency ?? '').toUpperCase()) && Math.abs(amount - sourceAmount) > 0.005) {
+        return { ok: false, reason: `plan.minimums ${platform}: minDailyBudget ${amount} differs from the quoted ${sourceAmount}; if the source uses another currency set sourceCurrency and say how you converted in note` };
+      }
+      if (sourceCurrency && sourceCurrency !== (ctx.currency ?? sourceCurrency).toUpperCase() && !note) return { ok: false, reason: `plan.minimums ${platform}: explain the ${sourceCurrency} to ${ctx.currency} conversion in note` };
+      out.push({ platform, minDailyBudget: amount, ...(ctx.currency ? { currency: ctx.currency } : {}), source: 'research', url, quote: quote.slice(0, 300), sourceAmount, ...(sourceCurrency ? { sourceCurrency } : {}), asOf: page.retrievedAt, ...(note ? { note } : {}) });
+      evidence.push({ decision: 'budget', source: 'research', ref: url, note: `"${quote.slice(0, 160)}" (read ${page.retrievedAt.slice(0, 10)})` });
+    } else if (e.source === 'unavailable') {
+      const ans = ctx.platformAnswers[platform];
+      if (!ans) return { ok: false, reason: `plan.minimums ${platform}: ask ads.platform_minimums for ${platform} before saying a minimum is unavailable` };
+      if (ans.ok) return { ok: false, reason: `plan.minimums ${platform}: the platform did report minimums; use source platform_api` };
+      if (!ctx.searched) return { ok: false, reason: `plan.minimums ${platform}: the platform API gave none; search the web and read the platform's documentation (web.search, web.read) before saying it is unavailable` };
+      if (confidence === 'high') return { ok: false, reason: `plan.minimums ${platform}: with no known minimum the plan confidence cannot be high` };
+      if (!note) return { ok: false, reason: `plan.minimums ${platform}: say what you tried and why no minimum could be found (note)` };
+      out.push({ platform, source: 'unavailable', note });
+    } else {
+      return { ok: false, reason: `plan.minimums ${platform}: source must be platform_api, research or unavailable` };
+    }
+  }
+  for (const platform of new Set(cells.map((c) => c.platform))) {
+    const m = out.find((x) => x.platform === platform);
+    if (!m) {
+      return { ok: false, reason: `plan.minimums is required for ${platform}: call ads.platform_minimums for it (and, if it reports none, web.search + web.read the platform's own documentation), then list its minimum before allocating its budget` };
+    }
+    if (m.minDailyBudget !== undefined) {
+      for (const c of cells.filter((x) => x.platform === platform)) {
+        if (c.dailyBudget + 1e-9 < m.minDailyBudget) {
+          return { ok: false, reason: `plan.cells ${platform} dailyBudget ${c.dailyBudget} is below that platform's reported minimum ${m.minDailyBudget}/day per ad set; re-plan within the total (fewer days so the daily share rises, a cheaper objective, or a single cell) and explain on the card` };
+        }
+      }
+    }
+  }
+  return { ok: true, minimums: out, evidence };
 }
 
 function capsText(caps: GoalSpendCaps): string {

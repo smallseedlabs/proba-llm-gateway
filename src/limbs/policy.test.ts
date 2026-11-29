@@ -55,6 +55,7 @@ describe('limb policy and domain executor', () => {
     });
     expect(VERB_CATALOG.filter((v) => v.limb === 'ads' && v.allowlisted).map((v) => v.verb)).toEqual([
       'plan',
+      'platform_minimums',
       'create_campaign',
       'update_campaign',
       'pause_campaign',

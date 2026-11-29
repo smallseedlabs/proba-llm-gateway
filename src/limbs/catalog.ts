@@ -22,15 +22,15 @@ export const VERB_CATALOG: readonly VerbDefinition[] = [
     verb: 'plan',
     name: 'ads.plan',
     description:
-      'Deterministic campaign planner (read-only). Computes bounded cell counts, daily budget, platform mix, objective, and clamps from budget, geo, and pixel verification.',
+      'Deterministic campaign planner (read-only arithmetic). Splits the budget across the platforms and days you give it and returns the objective for the goal intent. It knows nothing about platform minimums: get those with ads.platform_minimums (and web.search + web.read when a platform reports none).',
     parameters: {
       type: 'object',
       additionalProperties: false,
       required: ['totalBudget', 'currency', 'platforms', 'geolocations'],
       properties: {
-        totalBudget: { type: 'number', minimum: 1 },
+        totalBudget: { type: 'number', exclusiveMinimum: 0 },
         currency: { type: 'string', minLength: 3, maxLength: 3 },
-        durationDays: { type: 'number', minimum: 3, maximum: 30 },
+        durationDays: { type: 'number', minimum: 1, maximum: 30 },
         platforms: { type: 'array', minItems: 1, items: { type: 'string' } },
         geolocations: { type: 'array', minItems: 1, items: { type: 'string' } },
         hasPixel: { type: 'boolean' },
@@ -38,7 +38,7 @@ export const VERB_CATALOG: readonly VerbDefinition[] = [
         goalIntent: { type: 'string', enum: ['traffic', 'awareness', 'leads', 'sales'] },
         creativeFormat: { type: 'string', enum: ['IMAGE', 'VIDEO', 'TEXT'] },
         requestedCells: { type: 'number', minimum: 1 },
-        requestedDailyBudget: { type: 'number', minimum: 1 },
+        requestedDailyBudget: { type: 'number', exclusiveMinimum: 0 },
       },
     },
     risk: 'low',
@@ -85,6 +85,43 @@ export const VERB_CATALOG: readonly VerbDefinition[] = [
         query: { type: 'string', minLength: 2, maxLength: 300 },
         maxResults: { type: 'number', minimum: 1, maximum: 8 },
       },
+    },
+    risk: 'low',
+    sideEffecting: false,
+    requiresApproval: false,
+    allowlisted: true,
+  }),
+  verb({
+    limb: 'research',
+    verb: 'read',
+    name: 'web.read',
+    description:
+      'Read one public https page you found (for example from web.search) and get its text: the head plus, when you pass `find`, excerpts around that term. Read-only. Use it to read the platform\'s own documentation and to get a verbatim, dated quote you can cite in plan.minimums. A search result alone is not a source until you have read the page.',
+    parameters: {
+      type: 'object',
+      additionalProperties: false,
+      required: ['url'],
+      properties: {
+        url: { type: 'string', minLength: 8, maxLength: 2048 },
+        find: { type: 'string', minLength: 2, maxLength: 80, description: 'A term to find on the page (for example the word minimum).' },
+      },
+    },
+    risk: 'low',
+    sideEffecting: false,
+    requiresApproval: false,
+    allowlisted: true,
+  }),
+  verb({
+    limb: 'ads',
+    verb: 'platform_minimums',
+    name: 'ads.platform_minimums',
+    description:
+      'Read-only. Ask a connected ad platform (through Ads) for the minimum budgets it reports for the connected ad account, in the account currency. Call it for every candidate platform before you allocate budgets. A platform that exposes none answers ok:false with the reason; then get a dated, quoted source with web.search + web.read instead. Never guess a minimum.',
+    parameters: {
+      type: 'object',
+      additionalProperties: false,
+      required: ['platform'],
+      properties: { platform: { type: 'string', enum: ['meta', 'reddit'] } },
     },
     risk: 'low',
     sideEffecting: false,
@@ -303,7 +340,7 @@ export const VERB_CATALOG: readonly VerbDefinition[] = [
         plan: {
           type: 'object',
           description:
-            'The operator only set the goal and the lifetime total; you decide the rest (do not invent floors or ask the operator for platforms, cell count, targeting, copy or creatives): platform (reddit | meta), successMetric (clicks|ctr|cpc|landing_page_views|signups|conversions), successTarget (number over the run), durationDays, dailyBudget (goal currency, inside the spend caps; the total across cells), cells (optional: [{platform, dailyBudget, stage?}] as many as you choose, summing to dailyBudget (the operator lifetime total divided by durationDays); only apply a platform min from a live API or a sourced dated fact cited on the card; stage 2 = staged rollout, launched only on an approved expansion; platform = a stage-1 cell), evidence [{decision, source: example|research|metrics, ref, note}] (ref = a context item ref or an accepted research finding id), confidence (low|medium|high; low when nothing relevant was found), reasons {field: "chose X because Y"; reasons.platforms and reasons.rollout explain the platform and staging choice}.',
+            'The operator only set the goal and the lifetime total; you decide the rest (do not invent floors or ask the operator for platforms, cell count, targeting, copy or creatives): platform (reddit | meta), successMetric (clicks|ctr|cpc|landing_page_views|signups|conversions), successTarget (number over the run), durationDays, dailyBudget (goal currency, inside the spend caps; the total across cells), cells (optional: [{platform, dailyBudget, stage?}] as many as you choose, summing to dailyBudget (the operator lifetime total divided by durationDays); minimums (required for every platform in the plan: [{platform, source: platform_api|research|unavailable, minDailyBudget, field (platform_api: the field name from ads.platform_minimums), url + quote + sourceAmount + sourceCurrency (research: a page you read with web.read; the quote must be verbatim), note}]; checked against your tool results this run); stage 2 = staged rollout, launched only on an approved expansion; platform = a stage-1 cell), evidence [{decision, source: example|research|metrics, ref, note}] (ref = a context item ref or an accepted research finding id), confidence (low|medium|high; low when nothing relevant was found), reasons {field: "chose X because Y"; reasons.platforms and reasons.rollout explain the platform and staging choice}.',
         },
       },
     },

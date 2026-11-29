@@ -12,6 +12,7 @@ import { researchAcceptedNeed } from '../research/artifact.js';
 import { bindingFromCtx, executeGather, lookupCurrentArtifact, type ResearchRuntime } from '../research/gather.js';
 import { normalizeLandingPageUrl } from '../research/input.js';
 import { executeWebSearch } from '../research/web-search.js';
+import { executeWebRead, type ReadPage } from '../research/web-read.js';
 import { fetchHubGoalCostTotal, listHubAssets, recordHubPaidAction, saveHubAsset } from '../media/asset-store.js';
 import { fetchWikimediaStock, generateCreativeMedia, type MediaAspectRatio, type MediaKind, type MediaQuality, type MediaSource } from '../media/provider.js';
 import type { ResearchArtifact } from '../types/research.js';
@@ -20,6 +21,10 @@ import { evaluateSpendGate, type PaidActionJustification } from '../spend-gate/i
 import { GoalCostLedger } from '../usage/goal-cost-cap.js';
 import type { GoalSpendCaps } from './plan-fit.js';
 import { evaluateCampaignPlan, validateAgainstPlannerBounds, type PlannerBoundsPlan } from './planner-bounds.js';
+
+function isRecord(v: unknown): v is Record<string, unknown> {
+  return typeof v === 'object' && v !== null && !Array.isArray(v);
+}
 
 export class DomainLimbExecutor implements LimbExecutor {
   readonly name = 'domain';
@@ -83,9 +88,33 @@ export class DomainLimbExecutor implements LimbExecutor {
       }
       return res;
     }
+    if (call.verb.name === 'web.read') {
+      const url = typeof call.args.url === 'string' ? call.args.url : '';
+      const find = typeof call.args.find === 'string' ? call.args.find : undefined;
+      const { result, page } = await executeWebRead(url, find);
+      if (page) {
+        const pages = (isRecord(ctx.domainState.readPages) ? ctx.domainState.readPages : {}) as Record<string, ReadPage>;
+        pages[page.url] = page;
+        const keys = Object.keys(pages);
+        for (const k of keys.slice(0, Math.max(0, keys.length - 8))) delete pages[k];
+        ctx.domainState.readPages = pages;
+      }
+      return result;
+    }
+    if (call.verb.name === 'ads.platform_minimums') {
+      const platform = call.args.platform === 'reddit' ? 'reddit' : 'meta';
+      const known = (isRecord(ctx.domainState.platformMinimums) ? ctx.domainState.platformMinimums : {}) as Record<string, unknown>;
+      const out = this.ads.platformMinimums
+        ? await this.ads.platformMinimums({ workspaceId: ctx.workspaceId, userId: ctx.userId, ...(ctx.goalId ? { goalId: ctx.goalId } : {}), traceId: ctx.traceId, platform, signal: ctx.signal })
+        : ({ ok: false, platform, code: 'ads_unsupported', message: 'The Ads domain cannot report platform minimums' } as const);
+      // Remember what the platform answered (including "none exposed") so a plan can only cite what really came back.
+      ctx.domainState.platformMinimums = { ...known, [platform]: out };
+      return { ok: true, data: out };
+    }
     if (call.verb.name === 'web.search') {
       const query = typeof call.args.query === 'string' ? call.args.query : '';
       const maxResults = typeof call.args.maxResults === 'number' ? call.args.maxResults : 5;
+      ctx.domainState.webSearched = true;
       return executeWebSearch(query, maxResults);
     }
     if (call.verb.name === 'geo.brand_audit') {
