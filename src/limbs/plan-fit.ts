@@ -61,9 +61,7 @@ export function spendCapsBriefText(caps: GoalSpendCaps | undefined, conversionTr
     const total = caps.lifetimeCap ? `at most ${caps.lifetimeCap} in total` : '';
     parts.push(
       `The operator's budget is the LIFETIME TOTAL for this goal (not a daily amount). Spend caps (enforced at plan check and by Ads at launch, goal currency): ${[daily, total].filter(Boolean).join(' and ')}. ` +
-        `Derive plan.dailyBudget as total / durationDays (default ${DEFAULT_RUN_DAYS} days) and split it across cells; the sum of cell lifetimes (cell daily x days) must be <= the total cap, and dailyBudget <= the daily cap. ` +
-        `Before allocating budgets, learn each candidate platform's real minimum for the objective you are considering: call ads.platform_minimums for it; if it reports none, web.search for the platform's own documentation, web.read the page (use find) and quote it. List what you learned in plan.minimums (checked against those tool results; a cell below a known minimum is refused). Do not use a number you did not get from a tool. ` +
-        `If a minimum makes the total unworkable over the run, re-plan within the total (fewer days, a cheaper objective, or a single cell) and say so in plan.reasons; never raise the operator total. If a platform still rejects a cell later, pause only that cell.`
+        `Safety invariants: dailyBudget <= dailyCap, sum of cell lifetimes (cell daily x durationDays) <= totalCap, and every cell >= any platform minimum you learned (via ads.platform_minimums or web.search/web.read, recorded in plan.minimums). Never invent numbers or raise the operator total.`
     );
   }
   parts.push(
