@@ -269,6 +269,13 @@ export function checkCreativeDraft(raw: Record<string, unknown>, input: DraftChe
     }
     claims.push({ text: c.text.trim(), findingId: c.findingId });
   }
+  if (/\b(?:operator:\s*replace|replace\s+this\s+(?:body|copy|headline)|placeholder\s+(?:body|copy|text))\b/i.test(text)) {
+    return {
+      ok: false,
+      code: 'creative_invalid',
+      reason: 'headline and body must be ready-to-publish consumer ad copy grounded in the accepted research/caption, never an operator placeholder instruction',
+    };
+  }
   if (hasClaimLanguage(text) && claims.length === 0) {
     return {
       ok: false,
