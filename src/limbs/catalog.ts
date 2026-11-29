@@ -112,6 +112,23 @@ export const VERB_CATALOG: readonly VerbDefinition[] = [
     allowlisted: true,
   }),
   verb({
+    limb: 'research',
+    verb: 'fx_rate',
+    name: 'fx.rate',
+    description:
+      'Read-only. Get a dated reference exchange rate between two currencies. Use it when a platform reports a minimum in the ad account currency and the goal budget is in another currency: convert with this rate (never an assumed one) and list the converted figure in plan.minimums.',
+    parameters: {
+      type: 'object',
+      additionalProperties: false,
+      required: ['from', 'to'],
+      properties: { from: { type: 'string', minLength: 3, maxLength: 3 }, to: { type: 'string', minLength: 3, maxLength: 3 } },
+    },
+    risk: 'low',
+    sideEffecting: false,
+    requiresApproval: false,
+    allowlisted: true,
+  }),
+  verb({
     limb: 'ads',
     verb: 'platform_minimums',
     name: 'ads.platform_minimums',
@@ -340,7 +357,7 @@ export const VERB_CATALOG: readonly VerbDefinition[] = [
         plan: {
           type: 'object',
           description:
-            'The operator only set the goal and the lifetime total; you decide the rest (do not invent floors or ask the operator for platforms, cell count, targeting, copy or creatives): platform (reddit | meta), successMetric (clicks|ctr|cpc|landing_page_views|signups|conversions), successTarget (number over the run), durationDays, dailyBudget (goal currency, inside the spend caps; the total across cells), cells (optional: [{platform, dailyBudget, stage?}] as many as you choose, summing to dailyBudget (the operator lifetime total divided by durationDays); minimums (required for every platform in the plan: [{platform, source: platform_api|research|unavailable, minDailyBudget, field (platform_api: the field name from ads.platform_minimums), url + quote + sourceAmount + sourceCurrency (research: a page you read with web.read; the quote must be verbatim), note}]; checked against your tool results this run); stage 2 = staged rollout, launched only on an approved expansion; platform = a stage-1 cell), evidence [{decision, source: example|research|metrics, ref, note}] (ref = a context item ref or an accepted research finding id), confidence (low|medium|high; low when nothing relevant was found), reasons {field: "chose X because Y"; reasons.platforms and reasons.rollout explain the platform and staging choice}.',
+            'The operator only set the goal and the lifetime total; you decide the rest (do not invent floors or ask the operator for platforms, cell count, targeting, copy or creatives): platform (reddit | meta), successMetric (clicks|ctr|cpc|landing_page_views|signups|conversions), successTarget (number over the run), durationDays, dailyBudget (goal currency, inside the spend caps; the total across cells), cells (optional: [{platform, dailyBudget, stage?}] as many as you choose, summing to dailyBudget (the operator lifetime total divided by durationDays); minimums (required for every platform in the plan: [{platform, source: platform_api|research|unavailable, minDailyBudget, field (platform_api: the field name from ads.platform_minimums; when the platform currency differs from the goal currency, minDailyBudget is that field converted with fx.rate), url + quote + sourceAmount + sourceCurrency (research: a page you read with web.read; the quote must be verbatim), note}]; checked against your tool results this run); stage 2 = staged rollout, launched only on an approved expansion; platform = a stage-1 cell), evidence [{decision, source: example|research|metrics, ref, note}] (ref = a context item ref or an accepted research finding id), confidence (low|medium|high; low when nothing relevant was found), reasons {field: "chose X because Y"; reasons.platforms and reasons.rollout explain the platform and staging choice}.',
         },
       },
     },
