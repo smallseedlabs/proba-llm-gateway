@@ -96,28 +96,6 @@ export interface CheckedPlan {
   reasons: Record<string, string>;
 }
 
-/**
- * Dated research snapshots only — NOT enforced as product floors.
- * Live mins come from the platform API or a sourced, dated fact cited on the card.
- * Meta: GET /{ad-account-id}/minimum_budgets (Hostli GBP snapshot, 17 Aug 2026).
- * Reddit Ads API v3 Create Ad Group documents goal_value >= 0; no hard daily minimum is stated there
- * (checked 28 Nov 2026: https://ads-api.reddit.com/docs/v3/api/create-ad-group).
- */
-export const PLATFORM_MIN_DAILY = {
-  meta: { impressions: 0.75, video_views: 0.75, clicks: 3.72, conversions: 29.76 },
-  reddit: { impressions: 5, video_views: 5, clicks: 5, conversions: 5 },
-} as const;
-/** Dated snapshot of the lowest Meta Hostli GBP figure; not enforced as a product floor. */
-export const PLAN_MIN_CELL_DAILY = PLATFORM_MIN_DAILY.meta.impressions;
-
-export function platformMinDaily(platform: string, successMetric?: string): number {
-  const floors = platform === 'reddit' ? PLATFORM_MIN_DAILY.reddit : PLATFORM_MIN_DAILY.meta;
-  if (successMetric && /conversion|signup|purchase|lead/i.test(successMetric)) return floors.conversions;
-  if (successMetric && /click|ctr|cpc|landing_page_view|traffic/i.test(successMetric)) return floors.clicks;
-  if (successMetric && /video|view|impression|reach|aware/i.test(successMetric)) return floors.video_views;
-  return floors.impressions;
-}
-
 export interface PlanEvidence {
   decision: string;
   source: 'example' | 'research' | 'metrics';

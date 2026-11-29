@@ -68,7 +68,7 @@ export function runBriefText(request: HubRunRequest | undefined, facts: RunBrief
       ? `Connected ad platforms in this workspace: ${connected.join(', ')}.`
       : '',
     url
-      ? `Landing page: ${url} (operator-supplied).`
+      ? `Landing page: ${url} (operator-supplied). Treat any goal title/description or link/Reel/profile promotion objective in the goal as valid operator intent.`
       : 'Landing page: none supplied. Ask the operator for their landingPageUrl before calling research.gather or ads.create_campaign; never invent or default a URL.',
     creativeLine(request),
     GROUNDING,
