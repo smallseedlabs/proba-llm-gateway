@@ -63,6 +63,20 @@ export type AdsValidateResult =
   | { ok: true; providerTargeting?: Record<string, unknown> }
   | { ok: false; code: string; message: string };
 
+/** What a platform itself reports as minimum budgets for the connected ad account (read-only). */
+export type AdsPlatformMinimums =
+  | { ok: true; platform: string; currency: string; source: 'platform_api'; endpoint: string; asOf: string; unit: string; fields: Record<string, number> }
+  | { ok: false; platform: string; code: string; message: string };
+
+export interface AdsPlatformMinimumsQuery {
+  workspaceId: string;
+  userId: string;
+  goalId?: string;
+  traceId?: string;
+  platform: 'meta' | 'reddit';
+  signal?: AbortSignal;
+}
+
 export interface AdsDomainPort {
   readonly name: string;
   /** False when ADS_DOMAIN_URL is unset — executor must fail closed. */
@@ -79,4 +93,6 @@ export interface AdsDomainPort {
    * Unreachable / unsupported must return ok:false (fail closed), never ok:true.
    */
   validateCampaign(query: AdsValidateQuery): Promise<AdsValidateResult>;
+  /** Read-only: the platform's own minimum budgets for the connected account. Absent/unreachable = ok:false, never a default. */
+  platformMinimums?(query: AdsPlatformMinimumsQuery): Promise<AdsPlatformMinimums>;
 }
