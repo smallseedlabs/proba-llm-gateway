@@ -107,6 +107,8 @@ export function runBudgetText(b: RunBudgetView): string {
   const lines = [`[run budget] Loop ${b.iteration} of at most ${b.maxIterations}; ${b.toolCalls} of ${b.maxToolCalls} tool calls used; ${tokens}.`];
   if (b.iteration >= b.maxIterations) {
     lines.push('This is the last loop the budget allows: respond with the most useful answer you have now, and say what is still unknown.');
+  } else if (b.toolCalls >= 8) {
+    lines.push('Avoid repeating unsuccessful web lookups; proceed with verified data and mark unfound items unavailable.');
   }
   return lines.join('\n');
 }
