@@ -23,18 +23,15 @@ export interface ReadPage {
   text: string;
 }
 
+/** Decoded in a single pass so '&amp;lt;' stays '&lt;' (no double-unescaping). */
+const ENTITIES: Record<string, string> = { nbsp: ' ', amp: '&', lt: '<', gt: '>', quot: '"', '#34': '"', apos: "'", '#39': "'", pound: '£' };
+
 export function htmlToText(html: string): { title: string; text: string } {
   const title = (/<title[^>]*>([\s\S]*?)<\/title>/i.exec(html)?.[1] ?? '').replace(/\s+/g, ' ').trim().slice(0, 200);
   const text = html
     .replace(/<(script|style|noscript|svg)[\s\S]*?<\/\1>/gi, ' ')
     .replace(/<[^>]+>/g, ' ')
-    .replace(/&nbsp;/gi, ' ')
-    .replace(/&amp;/gi, '&')
-    .replace(/&lt;/gi, '<')
-    .replace(/&gt;/gi, '>')
-    .replace(/&quot;|&#34;/gi, '"')
-    .replace(/&#39;|&apos;/gi, "'")
-    .replace(/&pound;/gi, '£')
+    .replace(/&(nbsp|amp|lt|gt|quot|apos|pound|#34|#39);/gi, (_m, name: string) => ENTITIES[name.toLowerCase()] ?? ' ')
     .replace(/\s+/g, ' ')
     .trim();
   return { title, text };

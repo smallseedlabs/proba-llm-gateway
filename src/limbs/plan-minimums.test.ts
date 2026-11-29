@@ -77,3 +77,10 @@ describe('web.read', () => {
     expect((await executeWebRead('https://127.0.0.1/', undefined, { fetchImpl: fetchOk })).result.ok).toBe(false);
   });
 });
+
+describe('web.read text decoding', () => {
+  it('decodes entities once (an escaped entity stays escaped)', async () => {
+    const { htmlToText } = await import('../research/web-read.js');
+    expect(htmlToText('<p>A &amp;lt; B &pound;5 &amp; C</p>').text).toBe('A &lt; B £5 & C');
+  });
+});
