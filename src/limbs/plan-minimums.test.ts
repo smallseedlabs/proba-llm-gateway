@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { checkPlan, DEFAULT_PLAN_RULES, type MinimumsContext } from './plan-sections.js';
+import { checkMinimums, checkPlan, DEFAULT_PLAN_RULES, type MinimumsContext } from './plan-sections.js';
 import { executeWebRead } from '../research/web-read.js';
 
 const ctx = (over: Partial<MinimumsContext> = {}): MinimumsContext => ({
@@ -55,6 +55,70 @@ describe('platform minimums: known before allocating, never below, never invente
     const entry = { platform: 'meta', source: 'platform_api', minDailyBudget: 0.75 };
     const r = checkPlan(plan(5, [entry]), rules(ctx()));
     expect(r.ok).toBe(false);
+  });
+
+  it('strictly binds Meta minimum field to successMetric (clicks/ctr/cpc -> high_freq, impressions/reach -> imp)', () => {
+    const metaHighFreqCtx = ctx({
+      platformAnswers: {
+        meta: {
+          ok: true,
+          currency: 'GBP',
+          asOf: '2026-11-28T23:00:00Z',
+          endpoint: 'GET /act_1/minimum_budgets',
+          fields: { min_daily_budget_imp: 0.75, min_daily_budget_high_freq: 3.72 },
+        },
+      },
+    });
+    const cells = [{ platform: 'meta' as const, dailyBudget: 5 }];
+    for (const metric of ['clicks', 'ctr', 'cpc'] as const) {
+      expect(
+        checkMinimums(
+          [{ platform: 'meta', source: 'platform_api', field: 'min_daily_budget_imp', minDailyBudget: 0.75 }],
+          cells,
+          'low',
+          metaHighFreqCtx,
+          metric
+        )
+      ).toMatchObject({ ok: false, reason: expect.stringContaining('min_daily_budget_high_freq') });
+      expect(
+        checkMinimums(
+          [{ platform: 'meta', source: 'platform_api', minDailyBudget: 0.75 }],
+          cells,
+          'low',
+          metaHighFreqCtx,
+          metric
+        ).ok
+      ).toBe(false);
+      expect(
+        checkMinimums(
+          [{ platform: 'meta', source: 'platform_api', field: 'min_daily_budget_high_freq', minDailyBudget: 3.72 }],
+          cells,
+          'low',
+          metaHighFreqCtx,
+          metric
+        ).ok
+      ).toBe(true);
+    }
+    for (const metric of ['impressions', 'reach'] as const) {
+      expect(
+        checkMinimums(
+          [{ platform: 'meta', source: 'platform_api', field: 'min_daily_budget_high_freq', minDailyBudget: 3.72 }],
+          cells,
+          'low',
+          metaHighFreqCtx,
+          metric
+        )
+      ).toMatchObject({ ok: false, reason: expect.stringContaining('min_daily_budget_imp') });
+      expect(
+        checkMinimums(
+          [{ platform: 'meta', source: 'platform_api', field: 'min_daily_budget_imp', minDailyBudget: 0.75 }],
+          cells,
+          'low',
+          metaHighFreqCtx,
+          metric
+        ).ok
+      ).toBe(true);
+    }
   });
 });
 

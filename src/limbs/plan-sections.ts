@@ -262,12 +262,12 @@ export function checkPlan(raw: unknown, rules: PlanRules = DEFAULT_PLAN_RULES): 
  * result of this run (the platform's own API answer, or a page the run read with a verbatim quote), or the run must
  * show it tried both and could not find one. A cell never runs below a known platform minimum.
  */
-function checkMinimums(
+export function checkMinimums(
   rawMin: unknown,
   cells: ReadonlyArray<{ platform: SupportedPlanPlatform; dailyBudget: number }>,
   confidence: 'low' | 'medium' | 'high' | undefined,
   ctx: MinimumsContext,
-  successMetric?: SuccessMetric
+  successMetric?: SuccessMetric | 'impressions' | 'reach'
 ): { ok: true; minimums: PlanMinimum[]; evidence: PlanEvidence[] } | { ok: false; reason: string } {
   const entries = Array.isArray(rawMin) ? rawMin : [];
   if (rawMin !== undefined && !Array.isArray(rawMin)) return { ok: false, reason: 'plan.minimums must be a list' };
@@ -287,19 +287,24 @@ function checkMinimums(
       const amount = e.minDailyBudget;
       if (typeof amount !== 'number' || !Number.isFinite(amount) || amount < 0) return { ok: false, reason: `plan.minimums ${platform}: minDailyBudget must be a number taken from the ads.platform_minimums result` };
       const field = typeof e.field === 'string' ? e.field : undefined;
-      if (
-        platform === 'meta' &&
-        (successMetric === 'clicks' || successMetric === 'ctr' || successMetric === 'cpc') &&
-        typeof ans.fields.min_daily_budget_high_freq === 'number' &&
-        field &&
-        field !== 'min_daily_budget_high_freq'
-      ) {
+      const requiredMetaField =
+        platform === 'meta'
+          ? (successMetric === 'clicks' || successMetric === 'ctr' || successMetric === 'cpc') &&
+            typeof ans.fields.min_daily_budget_high_freq === 'number'
+            ? 'min_daily_budget_high_freq'
+            : (successMetric === 'impressions' || successMetric === 'reach') &&
+                typeof ans.fields.min_daily_budget_imp === 'number'
+              ? 'min_daily_budget_imp'
+              : undefined
+          : undefined;
+      if (requiredMetaField && field && field !== requiredMetaField) {
         return {
           ok: false,
-          reason: `plan.minimums meta: ${successMetric} (LINK_CLICKS) uses min_daily_budget_high_freq (${ans.fields.min_daily_budget_high_freq} ${ans.currency ?? ''}/day), not ${field}; update plan.minimums and reshape durationDays or objective so the cell clears it`,
+          reason: `plan.minimums meta: ${successMetric} uses ${requiredMetaField} (${ans.fields[requiredMetaField]} ${ans.currency ?? ''}/day), not ${field}; update plan.minimums and reshape durationDays or objective so the cell clears it`,
         };
       }
-      const values = field ? (field in ans.fields ? [ans.fields[field]!] : []) : Object.values(ans.fields);
+      const effectiveField = field ?? requiredMetaField;
+      const values = effectiveField ? (effectiveField in ans.fields ? [ans.fields[effectiveField]!] : []) : Object.values(ans.fields);
       const mismatch = !!(ctx.currency && ans.currency && ctx.currency.toUpperCase() !== ans.currency.toUpperCase());
       const fx = mismatch ? ctx.fxRates?.[`${ans.currency!.toUpperCase()}>${ctx.currency!.toUpperCase()}`] : undefined;
       if (mismatch && !fx) {

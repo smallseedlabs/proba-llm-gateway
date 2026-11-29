@@ -747,6 +747,15 @@ async function dispatchTools(
     request.resume = undefined;
     await deps.persist(record);
     try {
+      const payload = request.command.payload;
+      if (payload && typeof payload === 'object') {
+        for (const key of ['oneClick', 'creative_draft', 'approvedPlan'] as const) {
+          const val = (payload as Record<string, unknown>)[key];
+          if (val && typeof val === 'object' && !Array.isArray(val) && record.domainState[key] === undefined) {
+            record.domainState[key] = val;
+          }
+        }
+      }
       const result = await deps.tools.execute(
         { callId: call.id, verb: decision.verb, args: decision.args, idempotencyKey: toolIdempotency },
         {
@@ -758,6 +767,7 @@ async function dispatchTools(
           signal: cancellation.signal,
           approval,
           domainState: record.domainState,
+          ...(request.goalSpendCaps ? { goalSpendCaps: request.goalSpendCaps } : {}),
         }
       );
       toolTurn.state = 'completed';

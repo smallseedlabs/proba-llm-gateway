@@ -187,4 +187,30 @@ describe('limb policy and domain executor', () => {
       args: { query: 'organic tea ads', maxResults: 5 },
     });
   });
+
+  it('accepts optional lifetimeBudget and schedule on ads.create_campaign and lifetimeBudget on ads.update_campaign', () => {
+    expect(
+      policy.evaluate(
+        'ads.create_campaign',
+        {
+          ...createArgs,
+          lifetimeBudget: 50,
+          schedule: { startTime: '2026-12-01T00:00:00Z', endTime: '2026-12-08T00:00:00Z' },
+        },
+        ctx
+      )
+    ).toMatchObject({
+      allowed: true,
+      args: {
+        lifetimeBudget: 50,
+        schedule: { startTime: '2026-12-01T00:00:00Z', endTime: '2026-12-08T00:00:00Z' },
+      },
+    });
+    expect(
+      policy.evaluate('ads.update_campaign', { probaCampaignId: 'camp-1', dailyBudget: 5, lifetimeBudget: 35 }, ctx)
+    ).toMatchObject({
+      allowed: true,
+      args: { probaCampaignId: 'camp-1', dailyBudget: 5, lifetimeBudget: 35 },
+    });
+  });
 });

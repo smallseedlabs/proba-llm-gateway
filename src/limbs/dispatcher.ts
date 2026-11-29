@@ -20,11 +20,90 @@ import type { ResearchArtifact } from '../types/research.js';
 import { checkArtifact } from '../checker/index.js';
 import { evaluateSpendGate, type PaidActionJustification } from '../spend-gate/index.js';
 import { GoalCostLedger } from '../usage/goal-cost-cap.js';
-import type { GoalSpendCaps } from './plan-fit.js';
+import { mergeSpendCaps, type GoalSpendCaps } from './plan-fit.js';
 import { evaluateCampaignPlan, validateAgainstPlannerBounds, type PlannerBoundsPlan } from './planner-bounds.js';
 
 function isRecord(v: unknown): v is Record<string, unknown> {
   return typeof v === 'object' && v !== null && !Array.isArray(v);
+}
+
+function posNum(v: unknown): number | undefined {
+  return typeof v === 'number' && Number.isFinite(v) && v > 0 ? v : undefined;
+}
+
+function nonEmptyStr(v: unknown): string | undefined {
+  return typeof v === 'string' && v.trim() !== '' ? v.trim() : undefined;
+}
+
+function findMatchingCell(cells: unknown, platform: string | undefined): Record<string, unknown> | undefined {
+  if (!Array.isArray(cells)) return undefined;
+  const records = cells.filter(isRecord);
+  if (platform) {
+    const stage1 = records.find((c) => c.platform === platform && c.stage !== 2);
+    if (stage1) return stage1;
+    const anyMatch = records.find((c) => c.platform === platform);
+    if (anyMatch) return anyMatch;
+  }
+  return records.length === 1 ? records[0] : undefined;
+}
+
+function resolveCreateDefaults(
+  callArgs: Record<string, unknown>,
+  domainState: Record<string, unknown>
+): { lifetimeBudget?: number; schedule?: Record<string, unknown> } {
+  const existingSchedule = isRecord(callArgs.schedule) ? callArgs.schedule : undefined;
+  const hasLifetime = posNum(callArgs.lifetimeBudget) !== undefined;
+  const hasEndTime = nonEmptyStr(existingSchedule?.endTime) !== undefined;
+  if (hasLifetime && hasEndTime) return {};
+
+  const platform = nonEmptyStr(callArgs.platform);
+  const creativeDraft = isRecord(domainState.creative_draft) ? domainState.creative_draft : undefined;
+  const sources = [
+    isRecord(domainState.oneClick) ? domainState.oneClick : undefined,
+    isRecord(domainState.approvedPlan) ? domainState.approvedPlan : undefined,
+    isRecord(creativeDraft?.plan) ? creativeDraft.plan : creativeDraft,
+    isRecord(domainState.lastPlannerResult) ? domainState.lastPlannerResult : undefined,
+  ].filter((s): s is Record<string, unknown> => s !== undefined);
+
+  let durationDays: number | undefined;
+  let sourceDaily: number | undefined;
+  let sourceLifetime: number | undefined;
+  let sourceEndTime: string | undefined;
+
+  for (const src of sources) {
+    const cell = findMatchingCell(src.cells, platform) ?? (isRecord(src.cell) ? src.cell : undefined);
+    durationDays ??= posNum(cell?.durationDays) ?? posNum(src.durationDays);
+    sourceDaily ??= posNum(cell?.dailyBudget) ?? posNum(src.dailyBudget);
+    sourceLifetime ??= posNum(cell?.lifetimeBudget) ?? posNum(src.lifetimeBudget);
+    const cellSched = isRecord(cell?.schedule) ? cell.schedule : undefined;
+    const srcSched = isRecord(src.schedule) ? src.schedule : undefined;
+    sourceEndTime ??=
+      nonEmptyStr(cellSched?.endTime) ??
+      nonEmptyStr(cell?.endTime) ??
+      nonEmptyStr(srcSched?.endTime) ??
+      nonEmptyStr(src.endTime);
+  }
+
+  const out: { lifetimeBudget?: number; schedule?: Record<string, unknown> } = {};
+  if (!hasLifetime) {
+    const daily = posNum(callArgs.dailyBudget) ?? sourceDaily;
+    const computed = durationDays !== undefined && daily !== undefined ? Number((daily * durationDays).toFixed(2)) : undefined;
+    const lifetime = sourceLifetime ?? computed;
+    if (lifetime !== undefined) out.lifetimeBudget = lifetime;
+  }
+  if (!hasEndTime) {
+    let endTime = sourceEndTime;
+    if (!endTime && durationDays !== undefined) {
+      const startStr = nonEmptyStr(existingSchedule?.startTime);
+      const parsedStart = startStr ? Date.parse(startStr) : Number.NaN;
+      const startMs = Number.isFinite(parsedStart) ? parsedStart : Date.now();
+      endTime = new Date(startMs + durationDays * 86_400_000).toISOString();
+    }
+    if (endTime) {
+      out.schedule = { ...(existingSchedule ?? {}), endTime };
+    }
+  }
+  return out;
 }
 
 export class DomainLimbExecutor implements LimbExecutor {
@@ -56,6 +135,10 @@ export class DomainLimbExecutor implements LimbExecutor {
       });
       if (!verdict.approved) {
         return { ok: false, code: 'guardrail_rejected', message: verdict.reason };
+      }
+      ctx.domainState.creative_draft = call.args;
+      if (isRecord(call.args.plan)) {
+        ctx.domainState.approvedPlan = call.args.plan;
       }
       // Hub writes goals.approved_creative when the operator approves (or edits) the draft card; the
       // gateway stores nothing. The saved copy reaches later calls as userSuppliedInput.creative.
@@ -384,7 +467,8 @@ export class DomainLimbExecutor implements LimbExecutor {
       };
     }
     if (call.verb.name === 'ads.plan') {
-      const planned = evaluateCampaignPlan(call.args, undefined, this.spendCaps);
+      const effectiveCaps = mergeSpendCaps(this.spendCaps, ctx.goalSpendCaps);
+      const planned = evaluateCampaignPlan(call.args, undefined, effectiveCaps);
       if (!planned.ok) {
         return { ok: false, code: planned.code, message: planned.message };
       }
@@ -439,10 +523,12 @@ export class DomainLimbExecutor implements LimbExecutor {
         }
         const accepted = await this.acceptedResearch(call, ctx);
         if (!accepted.ok) return accepted;
+        const defaults = resolveCreateDefaults(call.args, ctx.domainState);
         // Forward the Hub-accepted research binding plus a gateway attestation so
         // Ads can verify (it never calls Hub). Not part of the approval hash.
         args = {
           ...call.args,
+          ...defaults,
           researchAcceptance: {
             artifactId: accepted.artifact.artifactId,
             version: accepted.artifact.version,
@@ -457,6 +543,7 @@ export class DomainLimbExecutor implements LimbExecutor {
           },
         };
       }
+      const effectiveCaps = mergeSpendCaps(this.spendCaps, ctx.goalSpendCaps);
       const result = await this.ads.execute({
         traceId: ctx.traceId,
         workspaceId: ctx.workspaceId,
@@ -465,8 +552,8 @@ export class DomainLimbExecutor implements LimbExecutor {
         verb: call.verb.name,
         args,
         idempotencyKey: call.idempotencyKey,
-        ...(this.spendCaps.lifetimeCap ? { goalLifetimeCap: this.spendCaps.lifetimeCap } : {}),
-        ...(this.spendCaps.dailyCap ? { goalDailyCap: this.spendCaps.dailyCap } : {}),
+        ...(effectiveCaps.lifetimeCap ? { goalLifetimeCap: effectiveCaps.lifetimeCap } : {}),
+        ...(effectiveCaps.dailyCap ? { goalDailyCap: effectiveCaps.dailyCap } : {}),
         signal: ctx.signal,
       });
       if (result.ok) {
