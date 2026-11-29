@@ -86,13 +86,37 @@ export class DomainLimbExecutor implements LimbExecutor {
       const res = await executeGather(this.research, call, ctx, url, lookupUrls);
       if (res.ok) {
         this.gatheredUrlByRun.set(ctx.traceId, url);
+        if (isRecord(res.data) && isRecord(res.data.artifact) && Array.isArray(res.data.artifact.sources)) {
+          return {
+            ...res,
+            data: {
+              ...res.data,
+              artifact: {
+                ...res.data.artifact,
+                sources: res.data.artifact.sources.map((s) => {
+                  if (!isRecord(s)) return s;
+                  const copy = { ...s };
+                  delete copy.excerpt;
+                  return copy;
+                }),
+              },
+            },
+          };
+        }
       }
       return res;
     }
     if (call.verb.name === 'web.read') {
       const url = typeof call.args.url === 'string' ? call.args.url : '';
       const find = typeof call.args.find === 'string' ? call.args.find : undefined;
+      const cacheKey = `${url}|${find ?? ''}`;
+      const seenReads = (isRecord(ctx.domainState.webReadCache) ? ctx.domainState.webReadCache : {}) as Record<string, boolean>;
+      if (seenReads[cacheKey]) {
+        return { ok: true, data: { url, cached: true, note: 'Already read earlier in this run; use prior excerpts or proceed.' } };
+      }
       const { result, page } = await executeWebRead(url, find);
+      seenReads[cacheKey] = true;
+      ctx.domainState.webReadCache = seenReads;
       if (page) {
         const pages = (isRecord(ctx.domainState.readPages) ? ctx.domainState.readPages : {}) as Record<string, ReadPage>;
         pages[page.url] = page;
@@ -113,6 +137,9 @@ export class DomainLimbExecutor implements LimbExecutor {
     if (call.verb.name === 'ads.platform_minimums') {
       const platform = call.args.platform === 'reddit' ? 'reddit' : 'meta';
       const known = (isRecord(ctx.domainState.platformMinimums) ? ctx.domainState.platformMinimums : {}) as Record<string, unknown>;
+      if (known[platform] !== undefined) {
+        return { ok: true, data: known[platform] };
+      }
       const out = this.ads.platformMinimums
         ? await this.ads.platformMinimums({ workspaceId: ctx.workspaceId, userId: ctx.userId, ...(ctx.goalId ? { goalId: ctx.goalId } : {}), traceId: ctx.traceId, platform, signal: ctx.signal })
         : ({ ok: false, platform, code: 'ads_unsupported', message: 'The Ads domain cannot report platform minimums' } as const);
@@ -124,6 +151,13 @@ export class DomainLimbExecutor implements LimbExecutor {
       const query = typeof call.args.query === 'string' ? call.args.query : '';
       const maxResults = typeof call.args.maxResults === 'number' ? call.args.maxResults : 5;
       ctx.domainState.webSearched = true;
+      const searchKey = `${query.trim().toLowerCase()}|${maxResults}`;
+      const seenSearches = (isRecord(ctx.domainState.webSearchCache) ? ctx.domainState.webSearchCache : {}) as Record<string, boolean>;
+      if (seenSearches[searchKey]) {
+        return { ok: true, data: { query, cached: true, note: 'Already searched this exact query in this run; try a different query or proceed.' } };
+      }
+      seenSearches[searchKey] = true;
+      ctx.domainState.webSearchCache = seenSearches;
       return executeWebSearch(query, maxResults);
     }
     if (call.verb.name === 'geo.brand_audit') {

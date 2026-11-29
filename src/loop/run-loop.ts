@@ -1,4 +1,4 @@
-import { contextItemRefs } from './messages.js';
+import { compactMessagesForLlm, contextItemRefs } from './messages.js';
 import { DEFAULT_PLAN_RULES, type MinimumsContext } from '../limbs/plan-sections.js';
 import { hasSpendCaps, mergeSpendCaps, spendCapsBriefText } from '../limbs/plan-fit.js';
 import { randomUUID } from 'node:crypto';
@@ -296,8 +296,9 @@ async function callLlm(
 ): Promise<TurnResponse> {
   const tools = offeredTools(limbFilter);
   // The trailing per-loop message (run budget) is sent but not stored in the run's messages, so earlier turns stay a stable prefix.
+  const compacted = compactMessagesForLlm(record.messages);
   const trailers = trailer ? (Array.isArray(trailer) ? trailer : [trailer]) : [];
-  const messages = trailers.length ? [...record.messages, ...trailers] : record.messages;
+  const messages = trailers.length ? [...compacted, ...trailers] : compacted;
   const fingerprint = hashedLlmTurn(messages, tools);
   const existing = record.llmTurns.find((t) => t.fingerprint === fingerprint);
   if (existing?.state === 'completed' && existing.response) return existing.response;

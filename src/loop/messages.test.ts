@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { SELF_MEMORY_SOURCE, initialMessages, packetToText, refreshSystem, selfMemoryText } from './messages.js';
+import { SELF_MEMORY_SOURCE, compactMessagesForLlm, initialMessages, packetToText, refreshSystem, selfMemoryText } from './messages.js';
 import { testContextPacket, testRunRequest } from '../testing/fixtures.js';
 
 const URL_LINE = 'Operator-supplied landing page URL for this goal';
@@ -107,5 +107,28 @@ describe('system message: Proba self memory', () => {
   it('packetToText still renders every item by default', () => {
     expect(packetToText(packet)).toContain('SELF-IDENTITY');
     expect(packetToText(packet, { excludeSelf: true })).not.toContain('SELF-IDENTITY');
+  });
+
+  it('compactMessagesForLlm compacts stale large tool payloads and strips older reasoningContent while keeping recent tools intact', () => {
+    const big = JSON.stringify({
+      ok: true,
+      data: { url: 'https://example.com/p', title: 'Example', head: 'x'.repeat(1200), findings: [{ id: 'f1' }] },
+    });
+    const recent = JSON.stringify({ ok: true, data: { url: 'https://example.com/latest', head: 'y'.repeat(1200) } });
+    const msgs = [
+      { role: 'system' as const, content: 'sys' },
+      { role: 'assistant' as const, content: 'step1', reasoningContent: 'old thinking' },
+      { role: 'tool' as const, content: big, toolCallId: 't1' },
+      { role: 'tool' as const, content: recent, toolCallId: 't2' },
+      { role: 'assistant' as const, content: 'step2', reasoningContent: 'latest thinking' },
+      { role: 'tool' as const, content: recent, toolCallId: 't3' },
+    ];
+    const out = compactMessagesForLlm(msgs, 2);
+    expect((out[1] as { reasoningContent?: string }).reasoningContent).toBeUndefined();
+    expect((out[4] as { reasoningContent?: string }).reasoningContent).toBe('latest thinking');
+    const compacted = JSON.parse(out[2]!.content as string);
+    expect(compacted).toMatchObject({ compacted: true, ok: true, url: 'https://example.com/p', findingIds: ['f1'] });
+    expect(out[3]!.content).toBe(recent);
+    expect(out[5]!.content).toBe(recent);
   });
 });
