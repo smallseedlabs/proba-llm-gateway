@@ -173,7 +173,9 @@ function resolveCreateDefaults(
 ): { lifetimeBudget?: number; schedule?: Record<string, unknown> } {
   const existingSchedule = isRecord(callArgs.schedule) ? callArgs.schedule : undefined;
   const hasLifetime = posNum(callArgs.lifetimeBudget) !== undefined;
-  const hasEndTime = nonEmptyStr(existingSchedule?.endTime) !== undefined;
+  const rawEnd = nonEmptyStr(existingSchedule?.endTime);
+  const parsedEndMs = rawEnd ? Date.parse(rawEnd) : NaN;
+  const hasEndTime = Number.isFinite(parsedEndMs) && parsedEndMs > Date.now() + 60_000;
   if (hasLifetime && hasEndTime) return {};
 
   const platform = nonEmptyStr(callArgs.platform);
