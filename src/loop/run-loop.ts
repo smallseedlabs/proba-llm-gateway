@@ -309,6 +309,24 @@ export async function runBoundedLoop(
     }
     const text = turn.message.content ?? '';
     if (brainReview) return finishBrainReview(deps, record, request, text);
+    if (
+      request.stepType === 'plan_goal' &&
+      request.userSuppliedInput?.landingPageUrl &&
+      !record.domainState.creative_draft &&
+      !record.domainState.planDraftNudged &&
+      /confirm.*(?:url|destination)|what (?:is|are) the (?:reel|video|page|product) (?:actually )?about|say the word|shall i draft|before i draft/i.test(
+        text
+      )
+    ) {
+      record.domainState.planDraftNudged = true;
+      record.messages.push({ role: 'assistant', content: text });
+      record.messages.push({
+        role: 'user',
+        content:
+          'The landingPageUrl is already confirmed by the operator. Do not ask what the Reel/page is about or ask permission to draft. Call creative.draft_post now with honest, claim-free copy (or report a verified hard budget/minimums impossibility if no cell can clear the platform floor).',
+      });
+      continue;
+    }
     return finish(deps, record, 'completed', [{ type: 'reply', text }]);
   }
   throw new BudgetExhaustedError(`iteration cap ${deps.config.limits.maxIterations} reached`);
