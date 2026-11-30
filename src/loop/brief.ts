@@ -100,7 +100,6 @@ export function runBriefText(request: HubRunRequest | undefined, facts: RunBrief
       'The operator only provided the goal and the lifetime TOTAL. You decide platforms, durationDays, how many campaigns/cells, per-cell budgets, targeting, copy and creatives; do not invent numbers or ask the operator for those. ' +
       'Schema/caps: lifetimeBudget = dailyBudget x durationDays; sum(cell lifetimes) <= total. When only a lifetime total is set, there is no separate daily cap—compress durationDays (e.g. 2 days @ £5/day = £10) so dailyBudget clears the platform minimum. ' +
       'Record platform minimums learned from ads.platform_minimums (with fx.rate when account currency differs) or web.search + web.read in plan.minimums (or source: unavailable with confidence: low if none is available). ' +
-      'When Reddit returns not_exposed_by_platform_api (and no cached floor exists in context), do not exclude Reddit solely for lacking a published floor—if the lifetime total can fund both (e.g. compressing to 1 day so Meta clears its floor and Reddit gets a provisional allocation), include Reddit with source: provisional_try_on_launch and confidence: low; if Reddit refuses on launch, autonomous feedback will reallocate its budget to Meta. ' +
       'Create stage-1 cells one ads.create_campaign call at a time; stage-2 cells only when Hub requests expansion. If a platform rejects a create, do not retry with invented values; report which platform rejected it and why.',
     facts.planFit ?? '',
     autonomousBriefSection(request),
