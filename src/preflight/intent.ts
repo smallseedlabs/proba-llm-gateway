@@ -18,6 +18,20 @@ const PLAN_STEPS = new Set([
   'review_performance',
 ]);
 
+const AUTONOMOUS_STEPS = new Set(['handle_execution_feedback', 'autonomous_signal']);
+
+export function isAutonomousStepType(stepType: string): boolean {
+  return AUTONOMOUS_STEPS.has(stepType);
+}
+
+export function hasCompactAutonomousState(request: HubRunRequest): boolean {
+  if (!isAutonomousStepType(request.stepType)) return false;
+  const p = request.command.payload;
+  if (typeof p !== 'object' || p === null || Array.isArray(p)) return false;
+  const row = p as Record<string, unknown>;
+  return row.goalStateCard !== undefined && typeof row.trigger === 'string';
+}
+
 const ADS_STEPS = new Set(['launch_campaign', 'propose_budget']);
 
 function asPlatform(value: unknown): AdPlatform | undefined {
@@ -120,7 +134,7 @@ export function resolveOperationIntent(
     };
   }
 
-  if (PLAN_STEPS.has(request.stepType)) {
+  if (PLAN_STEPS.has(request.stepType) || AUTONOMOUS_STEPS.has(request.stepType)) {
     return { kind: 'read_or_plan', requiresAds: false, requiresPage: false, spendClass: 'none' };
   }
 

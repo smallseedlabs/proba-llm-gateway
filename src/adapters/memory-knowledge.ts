@@ -1,0 +1,71 @@
+/**
+ * Best-effort write-back client for memory-api platform knowledge (`PUT /v1/knowledge/platforms`).
+ * Failures are swallowed cleanly so an unavailable or unconfigured memory-api never breaks a run.
+ */
+
+export type PlatformKnowledgeObjective = 'LINK_CLICKS' | 'IMPRESSIONS' | 'OFFSITE_CONVERSIONS';
+
+export interface PlatformMinimumKnowledgeEntry {
+  platform: string;
+  currency: string;
+  minDailyBudget: number;
+  objective?: PlatformKnowledgeObjective;
+  source: 'platform_api' | 'research';
+  sourceRef?: string;
+  quote?: string;
+  asOf?: string;
+  ttlSeconds: number;
+  workspaceId?: string;
+}
+
+export interface MemoryKnowledgeWriter {
+  writePlatformMinimums(entries: readonly PlatformMinimumKnowledgeEntry[], signal?: AbortSignal): Promise<void>;
+}
+
+export interface HttpMemoryKnowledgeWriterOptions {
+  baseUrl: string;
+  token?: string;
+  timeoutMs?: number;
+  fetchImpl?: typeof fetch;
+}
+
+export class HttpMemoryKnowledgeWriter implements MemoryKnowledgeWriter {
+  private readonly baseUrl: string;
+  private readonly token: string;
+  private readonly timeoutMs: number;
+  private readonly fetchImpl: typeof fetch;
+
+  constructor(opts: HttpMemoryKnowledgeWriterOptions) {
+    this.baseUrl = opts.baseUrl.trim().replace(/\/+$/, '');
+    this.token = (opts.token ?? '').trim();
+    this.timeoutMs = opts.timeoutMs ?? 5_000;
+    this.fetchImpl = opts.fetchImpl ?? fetch;
+  }
+
+  async writePlatformMinimums(entries: readonly PlatformMinimumKnowledgeEntry[], signal?: AbortSignal): Promise<void> {
+    if (!this.baseUrl || entries.length === 0) return;
+    const url = `${this.baseUrl}/v1/knowledge/platforms`;
+    const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+    if (this.token) {
+      headers.Authorization = `Bearer ${this.token}`;
+    }
+
+    await Promise.allSettled(
+      entries.map(async (entry) => {
+        try {
+          const timeoutSignal = AbortSignal.timeout(this.timeoutMs);
+          const reqSignal = signal ? AbortSignal.any([signal, timeoutSignal]) : timeoutSignal;
+          const res = await this.fetchImpl(url, {
+            method: 'PUT',
+            headers,
+            body: JSON.stringify(entry),
+            signal: reqSignal,
+          });
+          await res.text().catch(() => {});
+        } catch {
+          // Best-effort: never throw if memory-api is down, timed out, or aborted.
+        }
+      })
+    );
+  }
+}

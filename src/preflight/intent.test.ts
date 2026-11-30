@@ -28,6 +28,29 @@ describe('deterministic preflight intent', () => {
       )
     ).toMatchObject({ kind: 'ads_mutate', requiresAds: true, mappingRequired: false, spendClass: 'spend_increase' });
   });
+
+  it('routes handle_execution_feedback and autonomous_signal as bounded read_or_plan intent', () => {
+    for (const stepType of ['handle_execution_feedback', 'autonomous_signal'] as const) {
+      expect(
+        resolveOperationIntent(
+          testRunRequest({
+            stepType,
+            command: {
+              kind: 'command',
+              clientMsgId: '11111111-1111-4111-8111-111111111111',
+              type: 'send_message',
+              payload: {
+                trigger: 'campaign.refused',
+                goalStateCard: { goalId: 'g1', status: 'active' },
+                remainingEnvelope: { remainingTotal: 80, currency: 'USD' },
+              },
+              sentAt: new Date().toISOString(),
+            },
+          })
+        )
+      ).toMatchObject({ kind: 'read_or_plan', requiresAds: false, requiresPage: false, spendClass: 'none' });
+    }
+  });
 });
 
 describe('billing lock policy', () => {

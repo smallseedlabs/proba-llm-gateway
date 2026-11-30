@@ -127,6 +127,14 @@ export interface ContextClientConfig {
   maxBudgetTokens: number | null;
 }
 
+export interface MemoryApiConfig {
+  /** Base URL for memory-api (MEMORY_API_URL). Empty means knowledge write-back is disabled. */
+  baseUrl: string;
+  /** Optional service auth token (MEMORY_API_TOKEN or MEMORY_API_TOKEN_FILE). */
+  token: string;
+  timeoutMs: number;
+}
+
 export interface LimitsConfig {
   maxRequestBytes: number;
   rateLimitMax: number;
@@ -169,6 +177,7 @@ export interface GatewayServiceConfig {
   auth: AuthConfig;
   llm: LlmClientConfig;
   context: ContextClientConfig;
+  memoryApi?: MemoryApiConfig;
   ads: AdsDomainConfig;
   research: ResearchConfig;
   analytics: AnalyticsConfig;

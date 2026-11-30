@@ -5,7 +5,12 @@
  */
 
 import { ToolRefusedError } from '../errors.js';
-import type { AdsDomainPort } from '../ports/ads.js';
+import type {
+  MemoryKnowledgeWriter,
+  PlatformKnowledgeObjective,
+  PlatformMinimumKnowledgeEntry,
+} from '../adapters/memory-knowledge.js';
+import type { AdsDomainPort, AdsPlatformMinimums } from '../ports/ads.js';
 import type { LimbCall, LimbExecutionContext, LimbExecutor, LimbResult } from '../ports/limbs.js';
 import { attachUserPage } from '../domains/page/local.js';
 import { researchAcceptedNeed } from '../research/artifact.js';
@@ -33,6 +38,121 @@ function posNum(v: unknown): number | undefined {
 
 function nonEmptyStr(v: unknown): string | undefined {
   return typeof v === 'string' && v.trim() !== '' ? v.trim() : undefined;
+}
+
+function nonNegNum(v: unknown): number | undefined {
+  return typeof v === 'number' && Number.isFinite(v) && v >= 0 ? v : undefined;
+}
+
+const API_MINIMUM_TTL_SECONDS = 86_400;
+const RESEARCH_MINIMUM_TTL_SECONDS = 604_800;
+
+const META_FIELD_TO_OBJECTIVE: Record<string, PlatformKnowledgeObjective> = {
+  min_daily_budget_high_freq: 'LINK_CLICKS',
+  min_daily_budget_imp: 'IMPRESSIONS',
+  min_daily_budget_low_freq: 'OFFSITE_CONVERSIONS',
+};
+
+function extractKnowledgeFromPlatformMinimums(
+  out: AdsPlatformMinimums,
+  fallbackPlatform: string,
+  workspaceId: string
+): PlatformMinimumKnowledgeEntry[] {
+  if (!out.ok) return [];
+  const currency = nonEmptyStr(out.currency)?.toUpperCase();
+  if (!currency || !isRecord(out.fields)) return [];
+  const platform = nonEmptyStr(out.platform) ?? fallbackPlatform;
+  const sourceRef = nonEmptyStr(out.endpoint);
+  const asOf = nonEmptyStr(out.asOf);
+  const entries: PlatformMinimumKnowledgeEntry[] = [];
+  for (const [field, objective] of Object.entries(META_FIELD_TO_OBJECTIVE)) {
+    const val = nonNegNum(out.fields[field]);
+    if (val === undefined) continue;
+    entries.push({
+      platform,
+      currency,
+      minDailyBudget: val,
+      objective,
+      source: 'platform_api',
+      ...(sourceRef ? { sourceRef } : {}),
+      ...(asOf ? { asOf } : {}),
+      ttlSeconds: API_MINIMUM_TTL_SECONDS,
+      workspaceId,
+    });
+  }
+  return entries;
+}
+
+function extractKnowledgeFromPlanMinimums(
+  plan: Record<string, unknown>,
+  ctx: LimbExecutionContext
+): PlatformMinimumKnowledgeEntry[] {
+  if (!Array.isArray(plan.minimums)) return [];
+  const knownMinimums = isRecord(ctx.domainState.platformMinimums) ? ctx.domainState.platformMinimums : undefined;
+  const readPages = isRecord(ctx.domainState.readPages) ? ctx.domainState.readPages : undefined;
+  const planCurrency = nonEmptyStr(plan.currency)?.toUpperCase();
+  const entries: PlatformMinimumKnowledgeEntry[] = [];
+
+  for (const raw of plan.minimums) {
+    if (!isRecord(raw)) continue;
+    const platform = nonEmptyStr(raw.platform);
+    if (!platform) continue;
+
+    if (raw.source === 'platform_api') {
+      const ans = knownMinimums && isRecord(knownMinimums[platform]) ? knownMinimums[platform] : undefined;
+      const field = nonEmptyStr(raw.field);
+      const objective = field ? META_FIELD_TO_OBJECTIVE[field] : undefined;
+      const ansFields = ans && ans.ok === true && isRecord(ans.fields) ? ans.fields : undefined;
+      const ansCurrency = ans && ans.ok === true ? nonEmptyStr(ans.currency)?.toUpperCase() : undefined;
+      const ansVal = ansFields && field ? nonNegNum(ansFields[field]) : undefined;
+
+      const currency = ansCurrency ?? nonEmptyStr(raw.sourceCurrency)?.toUpperCase() ?? nonEmptyStr(raw.currency)?.toUpperCase() ?? planCurrency;
+      const minDailyBudget = ansVal ?? nonNegNum(raw.minDailyBudget);
+      const sourceRef = ans && ans.ok === true ? nonEmptyStr(ans.endpoint) : undefined;
+      const asOf = nonEmptyStr(raw.asOf) ?? (ans && ans.ok === true ? nonEmptyStr(ans.asOf) : undefined);
+
+      if (!currency || minDailyBudget === undefined) continue;
+      entries.push({
+        platform,
+        currency,
+        minDailyBudget,
+        ...(objective ? { objective } : {}),
+        source: 'platform_api',
+        ...(sourceRef ? { sourceRef } : {}),
+        ...(asOf ? { asOf } : {}),
+        ttlSeconds: API_MINIMUM_TTL_SECONDS,
+        workspaceId: ctx.workspaceId,
+      });
+    } else if (raw.source === 'research') {
+      const url = nonEmptyStr(raw.url);
+      const quote = nonEmptyStr(raw.quote);
+      const page = url && readPages && isRecord(readPages[url]) ? readPages[url] : undefined;
+      const asOf = nonEmptyStr(raw.asOf) ?? nonEmptyStr(page?.retrievedAt);
+      if (!url || !quote || !asOf) continue;
+
+      const sourceCurrency = nonEmptyStr(raw.sourceCurrency)?.toUpperCase();
+      const sourceAmount = nonNegNum(raw.sourceAmount);
+      const currency = sourceCurrency ?? nonEmptyStr(raw.currency)?.toUpperCase() ?? planCurrency;
+      const minDailyBudget =
+        sourceCurrency && sourceAmount !== undefined
+          ? sourceAmount
+          : sourceAmount ?? nonNegNum(raw.minDailyBudget);
+
+      if (!currency || minDailyBudget === undefined) continue;
+      entries.push({
+        platform,
+        currency,
+        minDailyBudget,
+        source: 'research',
+        sourceRef: url,
+        quote: quote.slice(0, 300),
+        asOf,
+        ttlSeconds: RESEARCH_MINIMUM_TTL_SECONDS,
+        workspaceId: ctx.workspaceId,
+      });
+    }
+  }
+  return entries;
 }
 
 function findMatchingCell(cells: unknown, platform: string | undefined): Record<string, unknown> | undefined {
@@ -115,8 +235,23 @@ export class DomainLimbExecutor implements LimbExecutor {
   constructor(
     private readonly ads: AdsDomainPort,
     private readonly research?: ResearchRuntime,
-    private readonly spendCaps: GoalSpendCaps = {}
+    private readonly spendCaps: GoalSpendCaps = {},
+    private readonly memoryKnowledgeWriter?: MemoryKnowledgeWriter
   ) {}
+
+  private writePlatformMinimumsBestEffort(
+    entries: readonly PlatformMinimumKnowledgeEntry[],
+    signal?: AbortSignal
+  ): void {
+    if (!this.memoryKnowledgeWriter || entries.length === 0) return;
+    try {
+      void Promise.resolve(this.memoryKnowledgeWriter.writePlatformMinimums(entries, signal)).catch(() => {
+        // Best-effort write-back; never break a run if memory-api is down or unconfigured.
+      });
+    } catch {
+      // Best-effort write-back; swallow synchronous throws from writer implementations.
+    }
+  }
 
   async execute(call: LimbCall, ctx: LimbExecutionContext): Promise<LimbResult> {
     if (ctx.approval.status !== 'granted' && call.verb.requiresApproval) {
@@ -139,6 +274,10 @@ export class DomainLimbExecutor implements LimbExecutor {
       ctx.domainState.creative_draft = call.args;
       if (isRecord(call.args.plan)) {
         ctx.domainState.approvedPlan = call.args.plan;
+        this.writePlatformMinimumsBestEffort(
+          extractKnowledgeFromPlanMinimums(call.args.plan, ctx),
+          ctx.signal
+        );
       }
       // Hub writes goals.approved_creative when the operator approves (or edits) the draft card; the
       // gateway stores nothing. The saved copy reaches later calls as userSuppliedInput.creative.
@@ -231,6 +370,12 @@ export class DomainLimbExecutor implements LimbExecutor {
         : ({ ok: false, platform, code: 'ads_unsupported', message: 'The Ads domain cannot report platform minimums' } as const);
       // Remember what the platform answered (including "none exposed") so a plan can only cite what really came back.
       ctx.domainState.platformMinimums = { ...known, [platform]: out };
+      if (out.ok) {
+        this.writePlatformMinimumsBestEffort(
+          extractKnowledgeFromPlatformMinimums(out, platform, ctx.workspaceId),
+          ctx.signal
+        );
+      }
       return { ok: true, data: out };
     }
     if (call.verb.name === 'web.search') {

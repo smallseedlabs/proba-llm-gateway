@@ -5,6 +5,7 @@
  */
 import type { HubRunRequest } from '../types/run.js';
 import { normalizeLandingPageUrl } from '../research/input.js';
+import { isAutonomousStepType } from '../preflight/intent.js';
 
 export interface RunBudgetView {
   /** Loop (iteration) being run now, 1-based. */
@@ -55,6 +56,25 @@ const GROUNDING =
   'Cite them in plan.evidence ({decision, source: example|research|metrics, ref, note}; ref = the example id or research finding id) and set plan.confidence (low|medium|high). ' +
   'When there are no relevant examples, research first and set plan.confidence to low; never fall back to a generic rule. Explain each choice in plan.reasons.';
 
+function autonomousBriefSection(request: HubRunRequest | undefined): string {
+  if (!request || !isAutonomousStepType(request.stepType)) return '';
+  const payload = request.command.payload;
+  const p =
+    typeof payload === 'object' && payload !== null && !Array.isArray(payload)
+      ? (payload as Record<string, unknown>)
+      : {};
+  const trigger = typeof p.trigger === 'string' && p.trigger.trim() ? p.trigger.trim() : 'unknown';
+  const goalStateCard = p.goalStateCard !== undefined ? JSON.stringify(p.goalStateCard) : 'none';
+  const remainingEnvelope = p.remainingEnvelope !== undefined ? JSON.stringify(p.remainingEnvelope) : 'none';
+  return [
+    '[autonomous]',
+    `Trigger: ${trigger}.`,
+    `Goal State Card: ${goalStateCard}.`,
+    `Remaining Envelope: ${remainingEnvelope}.`,
+    'Act strictly within the approved remainingEnvelope without requiring full chat history replay. Choose one bounded action: ads.create_campaign (compressed retry), ads.update_campaign (cross-platform reallocation), ads.pause_campaign, creative.generate_media / creative.draft_post, or a concise noop/hold explanation.',
+  ].join('\n');
+}
+
 export function runBriefText(request: HubRunRequest | undefined, facts: RunBriefFacts): string {
   const url = normalizeLandingPageUrl(request?.userSuppliedInput?.landingPageUrl);
   const rawConnected = (request?.userSuppliedInput as { connectedPlatforms?: unknown } | undefined)?.connectedPlatforms;
@@ -80,6 +100,7 @@ export function runBriefText(request: HubRunRequest | undefined, facts: RunBrief
       'Record platform minimums learned from ads.platform_minimums (with fx.rate when account currency differs) or web.search + web.read in plan.minimums (or source: unavailable with confidence: low if none is available). ' +
       'Create stage-1 cells one ads.create_campaign call at a time; stage-2 cells only when Hub requests expansion. If a platform rejects a create, do not retry with invented values; report which platform rejected it and why.',
     facts.planFit ?? '',
+    autonomousBriefSection(request),
     'Metrics: come from the Hub analytics review (the analytics section of your context), not from a tool you call.',
     facts.review ? `[review]\n${facts.review}` : '',
     facts.review && facts.offeredTools.length > 0

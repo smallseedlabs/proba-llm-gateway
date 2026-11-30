@@ -32,7 +32,7 @@ import type { ResearchArtifactStore } from '../ports/research.js';
 import { researchAcceptedNeed } from '../research/artifact.js';
 import { lookupCurrentArtifact } from '../research/gather.js';
 import { readUserSuppliedLanding } from '../research/input.js';
-import { resolveOperationIntent } from './intent.js';
+import { hasCompactAutonomousState, resolveOperationIntent } from './intent.js';
 import { evaluateBillingLock } from './locked-policy.js';
 import {
   BILLING_RELAXED_REASON,
@@ -467,6 +467,10 @@ export async function runPreflight(
     }
 
     if (id === 'context.ready') {
+      if (hasCompactAutonomousState(request) && !request.actAsAssertion) {
+        remember(id, 'ready', 'compact Goal State Card supplied; skipping full chat history replay', false);
+        continue;
+      }
       if (!deps.config.context.baseUrl.trim()) {
         needs.push({
           type: 'capability',

@@ -66,6 +66,13 @@ export const resumeApprovalSchema = z
 
 export type ResumeApproval = z.infer<typeof resumeApprovalSchema>;
 
+export const gatewayStepTypeSchema = z.union([
+  stepTypeSchema,
+  z.enum(['handle_execution_feedback', 'autonomous_signal']),
+]);
+
+export type GatewayStepType = z.infer<typeof gatewayStepTypeSchema>;
+
 export const hubRunRequestSchema = z
   .object({
     traceId: uuid,
@@ -75,7 +82,7 @@ export const hubRunRequestSchema = z
     goalId: uuid.optional(),
     threadId: uuid.optional(),
     stepId: z.string().min(1).max(256),
-    stepType: stepTypeSchema,
+    stepType: gatewayStepTypeSchema,
     command: commandEnvelopeSchema,
     /**
      * Hub-minted act-as JWT (iss=proba-hub, aud includes proba-context).

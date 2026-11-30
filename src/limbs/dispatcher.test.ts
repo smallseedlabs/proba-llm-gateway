@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
+import { HttpMemoryKnowledgeWriter, type MemoryKnowledgeWriter } from '../adapters/memory-knowledge.js';
 import { SystemClock } from '../adapters/system-clock.js';
 import { MemoryResearchStore } from '../research/memory-store.js';
 import { TEST_GOAL_ID, TEST_THREAD_ID, TEST_USER_ID } from '../testing/fixtures.js';
@@ -129,5 +130,252 @@ describe('DomainLimbExecutor goalSpendCaps & create defaults', () => {
         }),
       })
     );
+  });
+});
+
+describe('DomainLimbExecutor platform minimums knowledge write-back', () => {
+  it('triggers best-effort write-back on ads.platform_minimums when memoryKnowledgeWriter is provided', async () => {
+    const writePlatformMinimums = vi.fn().mockResolvedValue(undefined);
+    const memoryKnowledgeWriter: MemoryKnowledgeWriter = { writePlatformMinimums };
+    const platformMinimums = vi.fn().mockResolvedValue({
+      ok: true,
+      platform: 'meta',
+      currency: 'GBP',
+      source: 'platform_api',
+      endpoint: 'GET /act_1/minimum_budgets',
+      asOf: '2026-11-29T10:00:00Z',
+      unit: 'daily',
+      fields: {
+        min_daily_budget_high_freq: 0.78,
+        min_daily_budget_imp: 0.75,
+        min_daily_budget_low_freq: 3.72,
+      },
+    });
+    const executor = new DomainLimbExecutor(
+      { execute: vi.fn(), platformMinimums } as never,
+      await acceptedResearchRuntime(),
+      {},
+      memoryKnowledgeWriter
+    );
+    const verb = verbByName('ads.platform_minimums')!;
+    const res = await executor.execute(
+      { callId: 'pm1', verb, args: { platform: 'meta' }, idempotencyKey: 'k-pm1' },
+      {
+        workspaceId: 'seedbed',
+        userId: TEST_USER_ID,
+        goalId: TEST_GOAL_ID,
+        threadId: TEST_THREAD_ID,
+        traceId: 'trace-pm1',
+        signal: new AbortController().signal,
+        approval: { status: 'granted', resume: { askId: 'a-pm1', choice: 'approve' } },
+        domainState: {},
+      }
+    );
+
+    expect(res.ok).toBe(true);
+    expect(writePlatformMinimums).toHaveBeenCalledTimes(1);
+    expect(writePlatformMinimums).toHaveBeenCalledWith(
+      [
+        expect.objectContaining({
+          platform: 'meta',
+          currency: 'GBP',
+          minDailyBudget: 0.78,
+          objective: 'LINK_CLICKS',
+          source: 'platform_api',
+          sourceRef: 'GET /act_1/minimum_budgets',
+          asOf: '2026-11-29T10:00:00Z',
+          ttlSeconds: 86_400,
+          workspaceId: 'seedbed',
+        }),
+        expect.objectContaining({
+          platform: 'meta',
+          currency: 'GBP',
+          minDailyBudget: 0.75,
+          objective: 'IMPRESSIONS',
+          source: 'platform_api',
+          ttlSeconds: 86_400,
+        }),
+        expect.objectContaining({
+          platform: 'meta',
+          currency: 'GBP',
+          minDailyBudget: 3.72,
+          objective: 'OFFSITE_CONVERSIONS',
+          source: 'platform_api',
+          ttlSeconds: 86_400,
+        }),
+      ],
+      expect.any(AbortSignal)
+    );
+  });
+
+  it('never throws when memoryKnowledgeWriter rejects or throws synchronously', async () => {
+    const rejectingWriter: MemoryKnowledgeWriter = {
+      writePlatformMinimums: vi.fn().mockRejectedValue(new Error('memory-api down')),
+    };
+    const throwingWriter: MemoryKnowledgeWriter = {
+      writePlatformMinimums: vi.fn().mockImplementation(() => {
+        throw new Error('sync failure');
+      }),
+    };
+    const platformMinimums = vi.fn().mockResolvedValue({
+      ok: true,
+      platform: 'meta',
+      currency: 'USD',
+      source: 'platform_api',
+      endpoint: 'GET /act_1/minimum_budgets',
+      asOf: '2026-11-29T10:00:00Z',
+      unit: 'daily',
+      fields: { min_daily_budget_high_freq: 1.0 },
+    });
+    const verb = verbByName('ads.platform_minimums')!;
+
+    for (const writer of [rejectingWriter, throwingWriter]) {
+      const executor = new DomainLimbExecutor(
+        { execute: vi.fn(), platformMinimums } as never,
+        await acceptedResearchRuntime(),
+        {},
+        writer
+      );
+      const res = await executor.execute(
+        { callId: 'pm2', verb, args: { platform: 'meta' }, idempotencyKey: 'k-pm2' },
+        {
+          workspaceId: 'seedbed',
+          userId: TEST_USER_ID,
+          goalId: TEST_GOAL_ID,
+          threadId: TEST_THREAD_ID,
+          traceId: 'trace-pm2',
+          signal: new AbortController().signal,
+          approval: { status: 'granted', resume: { askId: 'a-pm2', choice: 'approve' } },
+          domainState: {},
+        }
+      );
+      expect(res.ok).toBe(true);
+    }
+  });
+
+  it('writes back sourced/dated research plan.minimums with 7-day TTL on creative.draft_post', async () => {
+    const writePlatformMinimums = vi.fn().mockResolvedValue(undefined);
+    const executor = new DomainLimbExecutor(
+      { execute: vi.fn() } as never,
+      await acceptedResearchRuntime(),
+      {},
+      { writePlatformMinimums }
+    );
+    const verb = verbByName('creative.draft_post')!;
+    const res = await executor.execute(
+      {
+        callId: 'cd1',
+        verb,
+        args: {
+          platform: 'reddit',
+          headline: 'Clear, direct headline',
+          body: 'Concise body copy for testing.',
+          cta: 'Learn more',
+          landingPageUrl: TEST_LANDING_URL,
+          plan: {
+            platform: 'reddit',
+            successMetric: 'clicks',
+            dailyBudget: 5,
+            durationDays: 7,
+            minimums: [
+              {
+                platform: 'reddit',
+                source: 'research',
+                url: 'https://redditinc.com/ads-help',
+                quote: 'The minimum daily budget is $5 USD per ad group.',
+                sourceAmount: 5,
+                sourceCurrency: 'USD',
+                minDailyBudget: 5,
+              },
+            ],
+          },
+        },
+        idempotencyKey: 'k-cd1',
+      },
+      {
+        workspaceId: 'seedbed',
+        userId: TEST_USER_ID,
+        goalId: TEST_GOAL_ID,
+        threadId: TEST_THREAD_ID,
+        traceId: 'trace-cd1',
+        signal: new AbortController().signal,
+        approval: { status: 'granted', resume: { askId: 'a-cd1', choice: 'approve' } },
+        domainState: {
+          readPages: {
+            'https://redditinc.com/ads-help': {
+              url: 'https://redditinc.com/ads-help',
+              retrievedAt: '2026-11-29T09:00:00Z',
+              text: 'The minimum daily budget is $5 USD per ad group.',
+            },
+          },
+        },
+      }
+    );
+
+    expect(res.ok).toBe(true);
+    expect(writePlatformMinimums).toHaveBeenCalledWith(
+      [
+        expect.objectContaining({
+          platform: 'reddit',
+          currency: 'USD',
+          minDailyBudget: 5,
+          source: 'research',
+          sourceRef: 'https://redditinc.com/ads-help',
+          asOf: '2026-11-29T09:00:00Z',
+          ttlSeconds: 604_800,
+          workspaceId: 'seedbed',
+        }),
+      ],
+      expect.any(AbortSignal)
+    );
+  });
+
+  it('HttpMemoryKnowledgeWriter sends PUT /v1/knowledge/platforms with Bearer token and swallows fetch errors', async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(new Response('{}', { status: 200 }))
+      .mockRejectedValueOnce(new Error('ECONNREFUSED'));
+    const writer = new HttpMemoryKnowledgeWriter({
+      baseUrl: 'http://memory-api:3800/',
+      token: 'svc-token',
+      fetchImpl: fetchMock as unknown as typeof fetch,
+    });
+
+    await expect(
+      writer.writePlatformMinimums([
+        {
+          platform: 'meta',
+          currency: 'GBP',
+          minDailyBudget: 0.78,
+          objective: 'LINK_CLICKS',
+          source: 'platform_api',
+          ttlSeconds: 86_400,
+        },
+      ])
+    ).resolves.toBeUndefined();
+
+    expect(fetchMock).toHaveBeenCalledWith(
+      'http://memory-api:3800/v1/knowledge/platforms',
+      expect.objectContaining({
+        method: 'PUT',
+        headers: expect.objectContaining({
+          'Content-Type': 'application/json',
+          Authorization: 'Bearer svc-token',
+        }),
+      })
+    );
+
+    await expect(
+      writer.writePlatformMinimums([
+        {
+          platform: 'meta',
+          currency: 'GBP',
+          minDailyBudget: 0.78,
+          objective: 'LINK_CLICKS',
+          source: 'platform_api',
+          ttlSeconds: 86_400,
+        },
+      ])
+    ).resolves.toBeUndefined();
   });
 });

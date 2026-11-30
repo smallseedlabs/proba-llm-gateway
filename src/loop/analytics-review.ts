@@ -4,6 +4,7 @@
  * Owner action policies (including auto_with_limits) are not authority here.
  */
 
+import type { StepType } from '../protocol.js';
 import type { CapabilityNeed } from '../types/preflight.js';
 import type { HubRunRequest, RunSnapshot } from '../types/run.js';
 import type { RunRecord } from '../ports/run-store.js';
@@ -209,7 +210,7 @@ async function loadPacket(
       goalId: request.goalId!,
       threadId: request.threadId!,
       stepId: request.stepId,
-      stepType: request.stepType,
+      stepType: request.stepType as StepType,
       budgetTokens: usage.contextBudgetTokens(),
     },
     { assertion, signal: cancellation.signal }

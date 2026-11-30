@@ -177,6 +177,11 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): GatewayService
       timeoutMs: envInt(env, 'CONTEXT_TIMEOUT_MS', 10_000, 100, 60_000),
       maxBudgetTokens: envOptionalInt(env, 'CONTEXT_MAX_BUDGET_TOKENS', 1, 1_000_000),
     },
+    memoryApi: {
+      baseUrl: (env.MEMORY_API_URL ?? '').trim().replace(/\/+$/, ''),
+      token: envSecret(env, 'MEMORY_API_TOKEN'),
+      timeoutMs: envInt(env, 'MEMORY_API_TIMEOUT_MS', 5_000, 100, 30_000),
+    },
     ads: {
       baseUrl: (env.ADS_DOMAIN_URL ?? '').trim(),
       allowedHosts: envList(env, 'ADS_DOMAIN_ALLOWED_HOSTS', nodeEnv === 'production' ? ['ads'] : []),

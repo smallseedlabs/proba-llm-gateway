@@ -178,3 +178,83 @@ describe('fx.rate', () => {
     expect((await executeFxRate('AED', 'GBP', { baseUrl: 'http://example.com', fetchImpl: feed({}), resolveAddresses: resolve })).result.ok).toBe(false);
   });
 });
+
+describe('provisional_try_on_launch for Reddit in multi-platform goals', () => {
+  it('accepts provisional_try_on_launch for reddit when API returns not_exposed_by_platform_api and platformKnowledge has no cached floor', () => {
+    const multiCtx = ctx({
+      currency: 'USD',
+      platformAnswers: {
+        meta: { ok: true, currency: 'USD', asOf: '2026-11-29T00:00:00Z', endpoint: 'GET /act_1/minimum_budgets', fields: { min_daily_budget_high_freq: 5 } },
+        reddit: { ok: false, code: 'not_exposed_by_platform_api' },
+      },
+    });
+    const res = checkMinimums(
+      [
+        { platform: 'meta', source: 'platform_api', field: 'min_daily_budget_high_freq', minDailyBudget: 5 },
+        { platform: 'reddit', source: 'provisional_try_on_launch', note: 'Reddit API does not expose floor; verify on launch' },
+      ],
+      [
+        { platform: 'meta', dailyBudget: 6 },
+        { platform: 'reddit', dailyBudget: 4 },
+      ],
+      'medium',
+      multiCtx,
+      'clicks'
+    );
+    expect(res.ok).toBe(true);
+    if (res.ok) {
+      expect(res.minimums.find((m) => m.platform === 'reddit')).toEqual({
+        platform: 'reddit',
+        source: 'provisional_try_on_launch',
+        note: 'Reddit API does not expose floor; verify on launch',
+      });
+    }
+  });
+
+  it('refuses provisional_try_on_launch for non-reddit, missing/wrong API code, cached platformKnowledge, or missing note', () => {
+    const redditNotExposed = ctx({
+      platformAnswers: {
+        meta: { ok: false, code: 'not_exposed_by_platform_api' },
+        reddit: { ok: false, code: 'not_exposed_by_platform_api' },
+      },
+    });
+    expect(
+      checkMinimums(
+        [{ platform: 'meta', source: 'provisional_try_on_launch', note: 'trying meta' }],
+        [{ platform: 'meta', dailyBudget: 5 }],
+        'low',
+        redditNotExposed
+      )
+    ).toMatchObject({ ok: false, reason: expect.stringContaining('only supported for reddit') });
+
+    expect(
+      checkMinimums(
+        [{ platform: 'reddit', source: 'provisional_try_on_launch', note: 'no code' }],
+        [{ platform: 'reddit', dailyBudget: 5 }],
+        'low',
+        ctx({ platformAnswers: { reddit: { ok: false, code: 'ads_unreachable' } } })
+      )
+    ).toMatchObject({ ok: false, reason: expect.stringContaining('not_exposed_by_platform_api') });
+
+    expect(
+      checkMinimums(
+        [{ platform: 'reddit', source: 'provisional_try_on_launch', note: 'already cached' }],
+        [{ platform: 'reddit', dailyBudget: 5 }],
+        'low',
+        ctx({
+          platformAnswers: { reddit: { ok: false, code: 'not_exposed_by_platform_api' } },
+          platformKnowledge: { reddit: { minDailyBudget: 5, currency: 'USD' } },
+        })
+      )
+    ).toMatchObject({ ok: false, reason: expect.stringContaining('platform_knowledge already has a cached floor') });
+
+    expect(
+      checkMinimums(
+        [{ platform: 'reddit', source: 'provisional_try_on_launch' }],
+        [{ platform: 'reddit', dailyBudget: 5 }],
+        'low',
+        redditNotExposed
+      )
+    ).toMatchObject({ ok: false, reason: expect.stringContaining('note') });
+  });
+});

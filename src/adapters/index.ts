@@ -6,6 +6,12 @@ export { MemoryRunStore } from './memory-run-store.js';
 export { FileRunStore } from './file-run-store.js';
 export { HttpLlmClient } from './http-llm-client.js';
 export { HttpContextClient } from './http-context-client.js';
+export {
+  HttpMemoryKnowledgeWriter,
+  type MemoryKnowledgeWriter,
+  type PlatformKnowledgeObjective,
+  type PlatformMinimumKnowledgeEntry,
+} from './memory-knowledge.js';
 export { HttpAdsDomain } from '../domains/ads/http.js';
 export { UnconfiguredAdsDomain } from '../domains/ads/unconfigured.js';
 export { UnconfiguredResearchProvider } from '../research/unconfigured.js';

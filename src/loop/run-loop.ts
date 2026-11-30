@@ -34,7 +34,13 @@ import {
 import type { CapabilityNeed } from '../types/preflight.js';
 import { canonicalArgsHash } from '../audit/canonical.js';
 import { hashedLlmTurn } from '../audit/fingerprint.js';
-import type { BrainOutput, ContextPacket } from '../protocol.js';
+import type { BrainOutput, ContextPacket, StepType } from '../protocol.js';
+import { hasCompactAutonomousState, isAutonomousStepType } from '../preflight/intent.js';
+import {
+  AutonomousCircuitBreaker,
+  defaultAutonomousCircuitBreaker,
+  extractAutonomousCircuitInputs,
+} from './autonomous-circuit-breaker.js';
 import type { ApprovalGate } from '../ports/approval.js';
 import type { ContextPort } from '../ports/context.js';
 import { ContextClientError } from '../ports/context.js';
@@ -71,9 +77,19 @@ export interface LoopBodyDeps {
   actionOutcomeStore: ActionOutcomeStore;
   persist: (record: RunRecord) => Promise<void>;
   relay: (record: RunRecord) => Promise<void>;
+  autonomousCircuitBreaker?: AutonomousCircuitBreaker;
 }
 
 const CONTRACT_PLATFORMS = new Set(['meta', 'reddit']);
+
+const AUTONOMOUS_ALLOWED_VERBS = new Set([
+  'ads.create_campaign',
+  'ads.update_campaign',
+  'ads.pause_campaign',
+  'ads.platform_minimums',
+  'creative.generate_media',
+  'creative.draft_post',
+]);
 
 /** Runs Ads campaign-validate for a create, or for a plan card's proposed targeting. */
 export async function adsContractRefusal(
@@ -141,6 +157,38 @@ export async function runBoundedLoop(
     return runApprovedAction(deps, record, request, approvedAction, cancellation, usage);
   }
 
+  const isAutonomousWake = request.stepType === 'autonomous_signal';
+  const circuitBreaker = deps.autonomousCircuitBreaker ?? defaultAutonomousCircuitBreaker;
+  const circuitInputs = isAutonomousWake
+    ? extractAutonomousCircuitInputs(request, deps.config.ads?.goalCaps?.lifetimeCap)
+    : undefined;
+  if (isAutonomousWake && circuitInputs) {
+    const dayKey = deps.clock.isoNow().slice(0, 10);
+    const wakeCheck = circuitBreaker.checkWake({ ...circuitInputs, dayKey });
+    if (!wakeCheck.allowed) {
+      record.events.push(
+        gatewayAuditEvent(request, {
+          action: 'policy.denied',
+          outcome: 'denied',
+          occurredAt: deps.clock.isoNow(),
+          errorCode: wakeCheck.code,
+          errorMessage: wakeCheck.reason,
+          details: {
+            goalKey: circuitInputs.goalKey,
+            dayKey,
+            wakesToday: circuitBreaker.getWakesToday(circuitInputs.goalKey, dayKey),
+            ...(circuitInputs.goalTotal !== undefined ? { goalTotal: circuitInputs.goalTotal } : {}),
+            spentUsd: circuitBreaker.getSpentUsd(circuitInputs.goalKey),
+          },
+        })
+      );
+      return blockedSnapshot(deps, record, [
+        { type: 'capability', capability: 'run.budget', state: 'insufficient', message: wakeCheck.reason },
+      ]);
+    }
+    circuitBreaker.recordWake(circuitInputs.goalKey, dayKey, circuitInputs.externalWakesToday);
+  }
+
   const hardCap = Math.max(1, deps.config.limits.maxIterations) + 1;
   // The context packet is built once per Hub request and reused on every loop. The act-as
   // assertion Hub forwards is single-use at context-api (jti replay protection), so a second
@@ -196,13 +244,40 @@ export async function runBoundedLoop(
     }
     const iteration = usage.recordIteration();
     record.iteration = iteration;
+    if (isAutonomousWake && circuitInputs && n > 0) {
+      const costCheck = circuitBreaker.canContinueCost(
+        circuitInputs.goalKey,
+        circuitInputs.goalTotal,
+        circuitInputs.externalSpentUsd
+      );
+      if (!costCheck.allowed) {
+        record.events.push(
+          gatewayAuditEvent(request, {
+            action: 'policy.denied',
+            outcome: 'denied',
+            occurredAt: deps.clock.isoNow(),
+            errorCode: costCheck.code,
+            errorMessage: costCheck.reason,
+          })
+        );
+        return blockedSnapshot(deps, record, [
+          { type: 'capability', capability: 'run.budget', state: 'insufficient', message: costCheck.reason },
+        ]);
+      }
+    }
     const guardrails = deps.config.guardrails ?? NO_GUARDRAILS;
     const limbFilter = offeredToolFilter(preflight.offeredLimbs);
     // Operator guardrails can only remove verbs: a denied verb is not offered (and is refused if called anyway).
     // A brain campaign review is offered ONLY the reviewer verbs (notes; nothing executes). Other runs never see them.
+    // Autonomous/feedback steps are offered only bounded action verbs within the approved envelope.
     const reviewFacts = brainReview ? prepareBrainReview(record, request, packet, guardrails, deps.clock.now()) : undefined;
+    const autonomousStep = isAutonomousStepType(request.stepType);
     const toolFilter = (name: string) =>
-      (brainReview ? isReviewVerb(name) : limbFilter(name) && !isReviewVerb(name)) && verbMode(guardrails, name) !== 'deny';
+      (brainReview
+        ? isReviewVerb(name)
+        : autonomousStep
+          ? limbFilter(name) && AUTONOMOUS_ALLOWED_VERBS.has(name)
+          : limbFilter(name) && !isReviewVerb(name)) && verbMode(guardrails, name) !== 'deny';
     const brief: RunBriefFacts = {
       offeredTools: offeredTools(toolFilter).map((t) => t.name),
       deniedByGuardrails: Object.entries(guardrails.verbs).filter(([, mode]) => mode === 'deny').map(([name]) => name),
@@ -246,6 +321,9 @@ async function loadContext(
   cancellation: Cancellation,
   usage: RunUsageLedger
 ): Promise<ContextPacket | undefined> {
+  if (hasCompactAutonomousState(request) && !request.actAsAssertion) {
+    return undefined;
+  }
   const testSkip = deps.config.env === 'test' && !request.actAsAssertion;
   if (!testSkip && (!request.actAsAssertion || !request.goalId || !request.threadId)) {
     throw new RequestValidationError('context enrichment requires actAsAssertion, goalId and threadId');
@@ -263,7 +341,7 @@ async function loadContext(
         goalId: request.goalId!,
         threadId: request.threadId!,
         stepId: request.stepId,
-        stepType: request.stepType,
+        stepType: request.stepType as StepType,
         budgetTokens: usage.contextBudgetTokens(),
       },
       { assertion, signal: cancellation.signal }
@@ -337,6 +415,11 @@ async function callLlm(
     turn.response = response;
     usage.recordLlmTurn(response);
     record.usage = usage.snapshot();
+    if (request.stepType === 'autonomous_signal' && typeof response.cost.estimate === 'number' && response.cost.estimate > 0) {
+      const circuitBreaker = deps.autonomousCircuitBreaker ?? defaultAutonomousCircuitBreaker;
+      const { goalKey } = extractAutonomousCircuitInputs(request, deps.config.ads?.goalCaps?.lifetimeCap);
+      circuitBreaker.recordCost(goalKey, response.cost.estimate);
+    }
     if (request.goalId && request.userId && typeof response.cost.estimate === 'number' && response.cost.estimate > 0) {
       void recordHubPaidAction({
         workspaceId: request.workspaceId,
