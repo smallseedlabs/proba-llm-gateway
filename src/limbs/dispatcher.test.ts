@@ -131,6 +131,54 @@ describe('DomainLimbExecutor goalSpendCaps & create defaults', () => {
       })
     );
   });
+
+  it('replaces past/stale LLM schedule.startTime and schedule.endTime with future dates from durationDays', async () => {
+    const adsExecute = vi.fn().mockResolvedValue({
+      ok: true,
+      data: { commandId: 'cmd-4', probaCampaignId: 'camp-4', status: 'succeeded' },
+    });
+    const executor = new DomainLimbExecutor({ execute: adsExecute } as never, await acceptedResearchRuntime());
+    const createVerb = verbByName('ads.create_campaign')!;
+
+    const beforeMs = Date.now();
+    const res = await executor.execute(
+      {
+        callId: 'c4',
+        verb: createVerb,
+        args: {
+          name: 'Reddit Cell',
+          landingPageUrl: TEST_LANDING_URL,
+          dailyBudget: 5,
+          currency: 'GBP',
+          platform: 'reddit',
+          schedule: {
+            startTime: '2026-02-12T00:00:00.000Z',
+            endTime: '2026-02-14T00:00:00.000Z',
+          },
+        },
+        idempotencyKey: 'k4',
+      },
+      {
+        workspaceId: 'seedbed',
+        userId: TEST_USER_ID,
+        goalId: TEST_GOAL_ID,
+        threadId: TEST_THREAD_ID,
+        traceId: 'trace-1',
+        signal: new AbortController().signal,
+        approval: { status: 'granted', resume: { askId: 'a1', choice: 'approve' } },
+        domainState: { approvedPlan: { platform: 'reddit', dailyBudget: 5, durationDays: 2 } },
+      }
+    );
+
+    expect(res.ok).toBe(true);
+    const passedArgs = adsExecute.mock.calls[0]?.[0]?.args as {
+      lifetimeBudget?: number;
+      schedule?: { startTime?: string; endTime?: string };
+    };
+    expect(passedArgs.lifetimeBudget).toBe(10);
+    expect(passedArgs.schedule?.startTime).toBeUndefined();
+    expect(Date.parse(passedArgs.schedule?.endTime ?? '')).toBeGreaterThanOrEqual(beforeMs + 2 * 86_400_000 - 1000);
+  });
 });
 
 describe('DomainLimbExecutor platform minimums knowledge write-back', () => {

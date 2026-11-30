@@ -214,15 +214,25 @@ function resolveCreateDefaults(
     if (lifetime !== undefined) out.lifetimeBudget = lifetime;
   }
   if (!hasEndTime) {
-    let endTime = sourceEndTime;
+    const validSourceEnd =
+      sourceEndTime && Number.isFinite(Date.parse(sourceEndTime)) && Date.parse(sourceEndTime) > Date.now() + 60_000
+        ? sourceEndTime
+        : undefined;
+    let endTime = validSourceEnd;
     if (!endTime && durationDays !== undefined) {
       const startStr = nonEmptyStr(existingSchedule?.startTime);
       const parsedStart = startStr ? Date.parse(startStr) : Number.NaN;
-      const startMs = Number.isFinite(parsedStart) ? parsedStart : Date.now();
+      const startMs = Number.isFinite(parsedStart) && parsedStart > Date.now() ? parsedStart : Date.now();
       endTime = new Date(startMs + durationDays * 86_400_000).toISOString();
     }
     if (endTime) {
-      out.schedule = { ...(existingSchedule ?? {}), endTime };
+      const startStr = nonEmptyStr(existingSchedule?.startTime);
+      const parsedStart = startStr ? Date.parse(startStr) : Number.NaN;
+      const cleanSchedule: Record<string, unknown> = { ...(existingSchedule ?? {}), endTime };
+      if (Number.isFinite(parsedStart) && parsedStart < Date.now() - 60_000) {
+        delete cleanSchedule.startTime;
+      }
+      out.schedule = cleanSchedule;
     }
   }
   return out;
