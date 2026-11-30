@@ -142,7 +142,7 @@ export function mutateIntent(mutate: { verb: string; args: Record<string, unknow
   if (mutate.verb.startsWith('research.')) {
     return { kind: 'research_mutate', requiresAds: false, requiresPage: false, spendClass: 'none' };
   }
-  if (mutate.verb === 'ads.plan') {
+  if (mutate.verb === 'ads.plan' || mutate.verb === 'ads.platform_minimums') {
     return { kind: 'read_or_plan', requiresAds: false, requiresPage: false, spendClass: 'none' };
   }
   if (!mutate.verb.startsWith('ads.')) {

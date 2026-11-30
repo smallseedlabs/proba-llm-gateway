@@ -356,11 +356,16 @@ describe('mutateIntent', () => {
     expect(operationManifest({ phase: 'mutate', intent }).requires).toContain('ads.blueprint');
   });
 
-  it('treats read-only ads.plan as read_or_plan without requiring ads.blueprint or ads.billing', () => {
-    const intent = mutateIntent({ verb: 'ads.plan', args: { totalBudget: 10, currency: 'GBP', platforms: ['meta', 'reddit'], geolocations: ['GB'] } });
-    expect(intent).toMatchObject({ kind: 'read_or_plan', requiresAds: false, spendClass: 'none' });
-    const manifest = operationManifest({ phase: 'mutate', intent });
-    expect(manifest.requires).not.toContain('ads.blueprint');
-    expect(manifest.requires).not.toContain('ads.billing');
+  it('treats read-only ads.plan and ads.platform_minimums as read_or_plan without requiring ads.blueprint or ads.billing', () => {
+    for (const call of [
+      { verb: 'ads.plan', args: { totalBudget: 10, currency: 'GBP', platforms: ['meta', 'reddit'], geolocations: ['GB'] } },
+      { verb: 'ads.platform_minimums', args: { platform: 'reddit' } },
+    ]) {
+      const intent = mutateIntent(call);
+      expect(intent).toMatchObject({ kind: 'read_or_plan', requiresAds: false, spendClass: 'none' });
+      const manifest = operationManifest({ phase: 'mutate', intent });
+      expect(manifest.requires).not.toContain('ads.blueprint');
+      expect(manifest.requires).not.toContain('ads.billing');
+    }
   });
 });
