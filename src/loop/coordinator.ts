@@ -153,17 +153,30 @@ export class LoopCoordinator {
     let record = await this.deps.runs.get(key);
     if (record) {
       // An approval resume on an awaiting run may carry operator creative/targeting saved
-      // after the run was created. Only those two operator fields may differ; the landing
-      // URL and every other bound field must still match the stored request.
+      // after the run was created, or arrive as stepType='handle_approval' bound to the
+      // pending askId. Only those operator/resume fields may differ; the landing URL and
+      // workspace/user/goal/thread scope must still match the stored request.
       const operatorScopeResume =
         record.state === 'awaiting_approval' &&
         !!request.resume &&
         resumeScopeFingerprint(record.request) === resumeScopeFingerprint(request);
+      const handleApprovalResume =
+        record.state === 'awaiting_approval' &&
+        request.stepType === 'handle_approval' &&
+        !!request.resume &&
+        record.pendingApproval?.askId === request.resume.askId &&
+        record.request.workspaceId === request.workspaceId &&
+        record.request.userId === request.userId &&
+        record.request.goalId === request.goalId &&
+        record.request.threadId === request.threadId &&
+        (record.request.userSuppliedInput?.landingPageUrl ?? null) ===
+          (request.userSuppliedInput?.landingPageUrl ?? null);
       if (
         record.fingerprint !== fingerprint &&
         record.fingerprint !== legacyRequestFingerprint(request) &&
         requestFingerprint(record.request) !== fingerprint &&
-        !operatorScopeResume
+        !operatorScopeResume &&
+        !handleApprovalResume
       ) {
         await this.auditIdempotencyConflict(request, record);
         throw new IdempotencyConflictError();

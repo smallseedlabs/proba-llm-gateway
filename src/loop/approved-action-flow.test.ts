@@ -12,9 +12,9 @@ import { MemoryRunStore } from '../adapters/memory-run-store.js';
 import { MemoryAuditPublisher } from '../testing/memory-audit.js';
 import { testConfig } from '../testing/config.js';
 import { AdjustableClock, RecordingAdsDomain, ScriptedContextPort, ScriptedLlmClient } from '../testing/doubles.js';
-import { testCaller, testRunRequest, testTurn, TEST_USER_ID } from '../testing/fixtures.js';
+import { testCaller, testRunRequest, testToolTurn, testTurn, TEST_USER_ID } from '../testing/fixtures.js';
 import { MemoryResearchStore } from '../research/memory-store.js';
-import { UnconfiguredResearchProvider } from '../research/unconfigured.js';
+import { SourcedResearchProvider, seedAcceptedResearch, TEST_LANDING_URL, userLanding } from '../testing/research.js';
 import { MemoryAnalyticsStore } from '../analytics/memory-store.js';
 import { MemoryActionOutcomeStore, MemoryActionPolicyStore } from '../action-policy/memory-store.js';
 import { fakeAnalyticsPacket, FAKE_ACCOUNT, FAKE_PROBA_CAMPAIGN } from '../testing/analytics.js';
@@ -39,14 +39,14 @@ function harness() {
     context: new ScriptedContextPort(fakeAnalyticsPacket()),
     policy: new CatalogPolicyEngine(),
     approval: new FailClosedApprovalGate(),
-    tools: new DomainLimbExecutor(ads, { provider: new UnconfiguredResearchProvider(), store: researchStore, clock }),
+    tools: new DomainLimbExecutor(ads, { provider: new SourcedResearchProvider(), store: researchStore, clock }),
     ads,
     researchStore,
     analyticsStore,
     actionPolicyStore,
     actionOutcomeStore,
   });
-  return { ads, clock, audit, llm, coordinator, actionPolicyStore, actionOutcomeStore };
+  return { ads, clock, audit, llm, coordinator, actionPolicyStore, actionOutcomeStore, researchStore };
 }
 
 function reviewReq(payload: Record<string, unknown>): HubRunRequest {
@@ -202,5 +202,91 @@ describe('approved analytics action', () => {
     await h.coordinator.start(req, testCaller());
     await h.coordinator.start(req, testCaller());
     expect(h.ads.calls).toHaveLength(1);
+  });
+
+  it('resumes ads.create_campaign via handle_approval in 1 step without emitting a second approval card', async () => {
+    const createArgs = {
+      name: 'Spring Launch',
+      landingPageUrl: TEST_LANDING_URL,
+      dailyBudget: 5,
+      currency: 'GBP',
+      platform: 'reddit',
+    };
+    const ads = new RecordingAdsDomain();
+    const clock = new AdjustableClock();
+    const audit = new MemoryAuditPublisher();
+    const researchStore = new MemoryResearchStore('test');
+    await seedAcceptedResearch(researchStore);
+    const llm = new ScriptedLlmClient([
+      testToolTurn('ads.create_campaign', createArgs),
+      testTurn({ message: { role: 'assistant', content: 'campaign created' } }),
+    ]);
+    const loop = new LoopCoordinator({
+      config: testConfig(),
+      clock,
+      audit,
+      runs: new MemoryRunStore('test'),
+      llm,
+      context: new ScriptedContextPort(),
+      policy: new CatalogPolicyEngine(),
+      approval: new FailClosedApprovalGate(),
+      tools: new DomainLimbExecutor(ads, { provider: new SourcedResearchProvider(), store: researchStore, clock }),
+      ads,
+      researchStore,
+      analyticsStore: new MemoryAnalyticsStore('test'),
+      actionPolicyStore: new MemoryActionPolicyStore('test'),
+      actionOutcomeStore: new MemoryActionOutcomeStore('test'),
+    });
+
+    const idempotencyKey = randomUUID();
+    const approvedPlan = { platform: 'reddit', durationDays: 7, dailyBudget: 5, cells: [{ platform: 'reddit', dailyBudget: 5 }] };
+    const first = await loop.start(
+      testRunRequest({
+        idempotencyKey,
+        stepType: 'launch_campaign',
+        userSuppliedInput: userLanding(),
+        command: {
+          kind: 'command',
+          clientMsgId: idempotencyKey,
+          type: 'send_message',
+          payload: { text: 'launch', approvedPlan },
+          sentAt: new Date().toISOString(),
+        },
+      }),
+      testCaller()
+    );
+    expect(first.status).toBe('awaiting_approval');
+    const askId = (first.needs?.[0] as { askId: string; verb: string }).askId;
+    expect((first.needs?.[0] as { verb: string }).verb).toBe('ads.create_campaign');
+    expect(ads.calls).toHaveLength(0);
+
+    const resumed = await loop.start(
+      testRunRequest({
+        idempotencyKey,
+        stepType: 'handle_approval',
+        userSuppliedInput: userLanding(),
+        command: {
+          kind: 'command',
+          clientMsgId: randomUUID(),
+          type: 'answer_ask',
+          payload: { askId, choice: 'approve', approvedPlan },
+          sentAt: new Date().toISOString(),
+        },
+        resume: { askId, choice: 'approve' },
+      }),
+      testCaller()
+    );
+    expect(resumed.status).toBe('completed');
+    expect(resumed.needs).toBeUndefined();
+    expect(ads.calls).toHaveLength(1);
+    expect(ads.calls[0]).toMatchObject({
+      verb: 'ads.create_campaign',
+      args: expect.objectContaining({
+        ...createArgs,
+        lifetimeBudget: 35,
+        schedule: expect.objectContaining({ endTime: expect.any(String) }),
+      }),
+    });
+    expect(audit.events.filter((e) => e.action === 'approval.requested')).toHaveLength(1);
   });
 });
