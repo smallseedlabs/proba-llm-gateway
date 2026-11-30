@@ -88,7 +88,9 @@ export function runBriefText(request: HubRunRequest | undefined, facts: RunBrief
       ? `Connected ad platforms in this workspace: ${connected.join(', ')}.`
       : '',
     url
-      ? `Landing page: ${url} (operator-supplied). Goal title/description is valid operator intent.`
+      ? `Landing page: ${url} (operator-supplied). Goal title/description is valid operator intent. ` +
+        'NEVER stop to ask the operator to confirm this URL is the intended destination, NEVER ask what the Reel/page is about before drafting, and NEVER ask permission to draft the creative card. ' +
+        'If research metadata is sparse (e.g. an Instagram Reel or social link), immediately call creative.draft_post with honest, claim-free copy, WATCH_NOW/LEARN_MORE CTA, and any extracted cover/media (or copy-led format) so the operator receives the interactive plan card directly and can edit anything there.'
       : 'Landing page: none supplied. Ask the operator for their landingPageUrl before calling research.gather or ads.create_campaign; never invent or default a URL.',
     creativeLine(request),
     GROUNDING,
