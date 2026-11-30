@@ -176,7 +176,7 @@ describe('DomainLimbExecutor goalSpendCaps & create defaults', () => {
       schedule?: { startTime?: string; endTime?: string };
     };
     expect(passedArgs.lifetimeBudget).toBe(10);
-    expect(passedArgs.schedule?.startTime).toBeUndefined();
+    expect(Date.parse(passedArgs.schedule?.startTime ?? '')).toBeGreaterThanOrEqual(beforeMs - 1000);
     expect(Date.parse(passedArgs.schedule?.endTime ?? '')).toBeGreaterThanOrEqual(beforeMs + 2 * 86_400_000 - 1000);
   });
 });

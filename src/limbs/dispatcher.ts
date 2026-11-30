@@ -176,7 +176,10 @@ function resolveCreateDefaults(
   const rawEnd = nonEmptyStr(existingSchedule?.endTime);
   const parsedEndMs = rawEnd ? Date.parse(rawEnd) : NaN;
   const hasEndTime = Number.isFinite(parsedEndMs) && parsedEndMs > Date.now() + 60_000;
-  if (hasLifetime && hasEndTime) return {};
+  const rawStart0 = nonEmptyStr(existingSchedule?.startTime);
+  const parsedStart0 = rawStart0 ? Date.parse(rawStart0) : NaN;
+  const hasStartTime = Number.isFinite(parsedStart0) && parsedStart0 > Date.now() - 60_000;
+  if (hasLifetime && hasEndTime && hasStartTime) return {};
 
   const platform = nonEmptyStr(callArgs.platform);
   const creativeDraft = isRecord(domainState.creative_draft) ? domainState.creative_draft : undefined;
@@ -213,26 +216,27 @@ function resolveCreateDefaults(
     const lifetime = sourceLifetime ?? computed;
     if (lifetime !== undefined) out.lifetimeBudget = lifetime;
   }
-  if (!hasEndTime) {
+  if (!hasEndTime || !hasStartTime) {
     const validSourceEnd =
       sourceEndTime && Number.isFinite(Date.parse(sourceEndTime)) && Date.parse(sourceEndTime) > Date.now() + 60_000
         ? sourceEndTime
         : undefined;
-    let endTime = validSourceEnd;
+    let endTime = hasEndTime ? rawEnd : validSourceEnd;
+    const startMs = hasStartTime ? parsedStart0 : Date.now();
     if (!endTime && durationDays !== undefined) {
-      const startStr = nonEmptyStr(existingSchedule?.startTime);
-      const parsedStart = startStr ? Date.parse(startStr) : Number.NaN;
-      const startMs = Number.isFinite(parsedStart) && parsedStart > Date.now() ? parsedStart : Date.now();
       endTime = new Date(startMs + durationDays * 86_400_000).toISOString();
     }
     if (endTime) {
-      const startStr = nonEmptyStr(existingSchedule?.startTime);
-      const parsedStart = startStr ? Date.parse(startStr) : Number.NaN;
-      const cleanSchedule: Record<string, unknown> = { ...(existingSchedule ?? {}), endTime };
-      if (Number.isFinite(parsedStart) && parsedStart < Date.now() - 60_000) {
-        delete cleanSchedule.startTime;
-      }
-      out.schedule = cleanSchedule;
+      out.schedule = {
+        ...(existingSchedule ?? {}),
+        startTime: new Date(startMs).toISOString(),
+        endTime,
+      };
+    } else if (!hasStartTime && existingSchedule) {
+      out.schedule = {
+        ...existingSchedule,
+        startTime: new Date(startMs).toISOString(),
+      };
     }
   }
   return out;
