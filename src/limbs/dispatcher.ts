@@ -353,7 +353,7 @@ export class DomainLimbExecutor implements LimbExecutor {
         return { ok: true, data: { url, cached: true, note: 'Already read earlier in this run; use prior excerpts or proceed.' } };
       }
       if (Object.keys(seenReads).length >= 3) {
-        return { ok: false, code: 'web_lookup_budget_reached', message: 'Per-run web.read limit (3) reached; proceed with verified data and mark unfound items unavailable.' };
+        return { ok: false, code: 'web_lookup_budget_reached', message: 'Per-run web.read limit (3) reached; proceed with verified data (use provisional_try_on_launch for Reddit if its API returned not_exposed_by_platform_api, or unavailable otherwise).' };
       }
       const { result, page } = await executeWebRead(url, find);
       seenReads[cacheKey] = true;
@@ -404,7 +404,7 @@ export class DomainLimbExecutor implements LimbExecutor {
         return { ok: true, data: { query, cached: true, note: 'Already searched this exact query in this run; try a different query or proceed.' } };
       }
       if (Object.keys(seenSearches).length >= 3) {
-        return { ok: false, code: 'web_lookup_budget_reached', message: 'Per-run web.search limit (3) reached; proceed with verified data and mark unfound items unavailable.' };
+        return { ok: false, code: 'web_lookup_budget_reached', message: 'Per-run web.search limit (3) reached; proceed with verified data (use provisional_try_on_launch for Reddit if its API returned not_exposed_by_platform_api, or unavailable otherwise).' };
       }
       seenSearches[searchKey] = true;
       ctx.domainState.webSearchCache = seenSearches;

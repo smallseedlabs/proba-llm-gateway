@@ -355,4 +355,12 @@ describe('mutateIntent', () => {
     expect(intent).toMatchObject({ kind: 'ads_mutate', mappingRequired: true });
     expect(operationManifest({ phase: 'mutate', intent }).requires).toContain('ads.blueprint');
   });
+
+  it('treats read-only ads.plan as read_or_plan without requiring ads.blueprint or ads.billing', () => {
+    const intent = mutateIntent({ verb: 'ads.plan', args: { totalBudget: 10, currency: 'GBP', platforms: ['meta', 'reddit'], geolocations: ['GB'] } });
+    expect(intent).toMatchObject({ kind: 'read_or_plan', requiresAds: false, spendClass: 'none' });
+    const manifest = operationManifest({ phase: 'mutate', intent });
+    expect(manifest.requires).not.toContain('ads.blueprint');
+    expect(manifest.requires).not.toContain('ads.billing');
+  });
 });

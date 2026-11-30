@@ -327,6 +327,27 @@ export async function runBoundedLoop(
       });
       continue;
     }
+    const oneClickActive = Boolean(
+      (request.command.payload as { oneClick?: unknown } | undefined)?.oneClick || record.domainState.oneClick
+    );
+    const hasCreatedCampaign =
+      Array.isArray(record.domainState.probaCampaigns) && record.domainState.probaCampaigns.length > 0;
+    if (
+      oneClickActive &&
+      record.domainState.creative_draft &&
+      !hasCreatedCampaign &&
+      !record.domainState.launchNudged &&
+      !brainReview
+    ) {
+      record.domainState.launchNudged = true;
+      record.messages.push({ role: 'assistant', content: text });
+      record.messages.push({
+        role: 'user',
+        content:
+          'The operator already clicked Approve & Launch (one-click launch grant is active). Do not ask them to say the word or confirm again. Call ads.create_campaign now for the approved cell(s) within the approved plan and caps.',
+      });
+      continue;
+    }
     return finish(deps, record, 'completed', [{ type: 'reply', text }]);
   }
   throw new BudgetExhaustedError(`iteration cap ${deps.config.limits.maxIterations} reached`);
