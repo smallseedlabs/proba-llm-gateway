@@ -1,4 +1,5 @@
 import type { GeneratedMediaAsset, MediaKind } from './provider.js';
+import type { PaidActionJustification } from '../spend-gate/index.js';
 
 export interface StoredCreativeAsset {
   id: string;
@@ -138,6 +139,13 @@ export async function saveHubAsset(
   return body.asset ?? null;
 }
 
+const VALID_PAID_JUSTIFICATIONS = new Set<PaidActionJustification>([
+  'no_usable_site_image',
+  'format_mismatch',
+  'existing_asset_rejected_quality',
+  'user_requested',
+]);
+
 export async function recordHubPaidAction(
   input: {
     workspaceId?: string;
@@ -145,7 +153,7 @@ export async function recordHubPaidAction(
     userId: string;
     actionType: 'media_generate' | 'research_paid' | 'llm_call';
     estimatedCostUsd: number;
-    justification: string;
+    justification: PaidActionJustification;
     evidence: string;
   },
   cfg: HubAssetStoreConfig = hubAssetConfigFromEnv()
@@ -154,14 +162,28 @@ export async function recordHubPaidAction(
     return false;
   }
   const fetchImpl = cfg.fetchImpl ?? fetch;
+  const baseUrl = cfg.hubBaseUrl.replace(/\/+$/, '');
+  const trimmedWorkspace = input.workspaceId?.trim();
+  const payload = {
+    ...(trimmedWorkspace ? { workspaceId: trimmedWorkspace.slice(0, 128) } : {}),
+    goalId: input.goalId,
+    userId: input.userId,
+    actionType: input.actionType,
+    estimatedCostUsd:
+      typeof input.estimatedCostUsd === 'number' && Number.isFinite(input.estimatedCostUsd) && input.estimatedCostUsd >= 0
+        ? input.estimatedCostUsd
+        : 0,
+    justification: VALID_PAID_JUSTIFICATIONS.has(input.justification) ? input.justification : 'user_requested',
+    evidence: (input.evidence.trim() || input.actionType).slice(0, 2000),
+  };
   try {
-    const res = await fetchImpl(`${cfg.hubBaseUrl}/v1/internal/paid-actions`, {
+    const res = await fetchImpl(`${baseUrl}/v1/internal/paid-actions`, {
       method: 'POST',
       headers: {
         Authorization: `Bearer ${cfg.internalToken}`,
         'Content-Type': 'application/json',
       },
-      body: JSON.stringify(input),
+      body: JSON.stringify(payload),
       signal: AbortSignal.timeout(5_000),
     });
     if (!res.ok) {

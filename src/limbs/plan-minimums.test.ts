@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { checkPlan, DEFAULT_PLAN_RULES, type MinimumsContext } from './plan-sections.js';
+import { checkMinimums, checkPlan, DEFAULT_PLAN_RULES, type MinimumsContext } from './plan-sections.js';
 import { executeWebRead } from '../research/web-read.js';
 
 const ctx = (over: Partial<MinimumsContext> = {}): MinimumsContext => ({
@@ -55,6 +55,70 @@ describe('platform minimums: known before allocating, never below, never invente
     const entry = { platform: 'meta', source: 'platform_api', minDailyBudget: 0.75 };
     const r = checkPlan(plan(5, [entry]), rules(ctx()));
     expect(r.ok).toBe(false);
+  });
+
+  it('strictly binds Meta minimum field to successMetric (clicks/ctr/cpc -> high_freq, impressions/reach -> imp)', () => {
+    const metaHighFreqCtx = ctx({
+      platformAnswers: {
+        meta: {
+          ok: true,
+          currency: 'GBP',
+          asOf: '2026-11-28T23:00:00Z',
+          endpoint: 'GET /act_1/minimum_budgets',
+          fields: { min_daily_budget_imp: 0.75, min_daily_budget_high_freq: 3.72 },
+        },
+      },
+    });
+    const cells = [{ platform: 'meta' as const, dailyBudget: 5 }];
+    for (const metric of ['clicks', 'ctr', 'cpc'] as const) {
+      expect(
+        checkMinimums(
+          [{ platform: 'meta', source: 'platform_api', field: 'min_daily_budget_imp', minDailyBudget: 0.75 }],
+          cells,
+          'low',
+          metaHighFreqCtx,
+          metric
+        )
+      ).toMatchObject({ ok: false, reason: expect.stringContaining('min_daily_budget_high_freq') });
+      expect(
+        checkMinimums(
+          [{ platform: 'meta', source: 'platform_api', minDailyBudget: 0.75 }],
+          cells,
+          'low',
+          metaHighFreqCtx,
+          metric
+        ).ok
+      ).toBe(false);
+      expect(
+        checkMinimums(
+          [{ platform: 'meta', source: 'platform_api', field: 'min_daily_budget_high_freq', minDailyBudget: 3.72 }],
+          cells,
+          'low',
+          metaHighFreqCtx,
+          metric
+        ).ok
+      ).toBe(true);
+    }
+    for (const metric of ['impressions', 'reach'] as const) {
+      expect(
+        checkMinimums(
+          [{ platform: 'meta', source: 'platform_api', field: 'min_daily_budget_high_freq', minDailyBudget: 3.72 }],
+          cells,
+          'low',
+          metaHighFreqCtx,
+          metric
+        )
+      ).toMatchObject({ ok: false, reason: expect.stringContaining('min_daily_budget_imp') });
+      expect(
+        checkMinimums(
+          [{ platform: 'meta', source: 'platform_api', field: 'min_daily_budget_imp', minDailyBudget: 0.75 }],
+          cells,
+          'low',
+          metaHighFreqCtx,
+          metric
+        ).ok
+      ).toBe(true);
+    }
   });
 });
 
@@ -112,5 +176,85 @@ describe('fx.rate', () => {
     expect((await executeFxRate('AED', 'GBP', { fetchImpl: feed({ result: 'success', rates: {} }), resolveAddresses: resolve })).result.ok).toBe(false);
     expect((await executeFxRate('AED', 'GBP', { fetchImpl: feed({}, 500), resolveAddresses: resolve })).result.ok).toBe(false);
     expect((await executeFxRate('AED', 'GBP', { baseUrl: 'http://example.com', fetchImpl: feed({}), resolveAddresses: resolve })).result.ok).toBe(false);
+  });
+});
+
+describe('provisional_try_on_launch for Reddit in multi-platform goals', () => {
+  it('accepts provisional_try_on_launch for reddit when API returns not_exposed_by_platform_api and platformKnowledge has no cached floor', () => {
+    const multiCtx = ctx({
+      currency: 'USD',
+      platformAnswers: {
+        meta: { ok: true, currency: 'USD', asOf: '2026-11-29T00:00:00Z', endpoint: 'GET /act_1/minimum_budgets', fields: { min_daily_budget_high_freq: 5 } },
+        reddit: { ok: false, code: 'not_exposed_by_platform_api' },
+      },
+    });
+    const res = checkMinimums(
+      [
+        { platform: 'meta', source: 'platform_api', field: 'min_daily_budget_high_freq', minDailyBudget: 5 },
+        { platform: 'reddit', source: 'provisional_try_on_launch', note: 'Reddit API does not expose floor; verify on launch' },
+      ],
+      [
+        { platform: 'meta', dailyBudget: 6 },
+        { platform: 'reddit', dailyBudget: 4 },
+      ],
+      'medium',
+      multiCtx,
+      'clicks'
+    );
+    expect(res.ok).toBe(true);
+    if (res.ok) {
+      expect(res.minimums.find((m) => m.platform === 'reddit')).toEqual({
+        platform: 'reddit',
+        source: 'provisional_try_on_launch',
+        note: 'Reddit API does not expose floor; verify on launch',
+      });
+    }
+  });
+
+  it('refuses provisional_try_on_launch for non-reddit, missing/wrong API code, cached platformKnowledge, or missing note', () => {
+    const redditNotExposed = ctx({
+      platformAnswers: {
+        meta: { ok: false, code: 'not_exposed_by_platform_api' },
+        reddit: { ok: false, code: 'not_exposed_by_platform_api' },
+      },
+    });
+    expect(
+      checkMinimums(
+        [{ platform: 'meta', source: 'provisional_try_on_launch', note: 'trying meta' }],
+        [{ platform: 'meta', dailyBudget: 5 }],
+        'low',
+        redditNotExposed
+      )
+    ).toMatchObject({ ok: false, reason: expect.stringContaining('only supported for reddit') });
+
+    expect(
+      checkMinimums(
+        [{ platform: 'reddit', source: 'provisional_try_on_launch', note: 'no code' }],
+        [{ platform: 'reddit', dailyBudget: 5 }],
+        'low',
+        ctx({ platformAnswers: { reddit: { ok: false, code: 'ads_unreachable' } } })
+      )
+    ).toMatchObject({ ok: false, reason: expect.stringContaining('not_exposed_by_platform_api') });
+
+    expect(
+      checkMinimums(
+        [{ platform: 'reddit', source: 'provisional_try_on_launch', note: 'already cached' }],
+        [{ platform: 'reddit', dailyBudget: 5 }],
+        'low',
+        ctx({
+          platformAnswers: { reddit: { ok: false, code: 'not_exposed_by_platform_api' } },
+          platformKnowledge: { reddit: { minDailyBudget: 5, currency: 'USD' } },
+        })
+      )
+    ).toMatchObject({ ok: false, reason: expect.stringContaining('platform_knowledge already has a cached floor') });
+
+    expect(
+      checkMinimums(
+        [{ platform: 'reddit', source: 'provisional_try_on_launch' }],
+        [{ platform: 'reddit', dailyBudget: 5 }],
+        'low',
+        redditNotExposed
+      )
+    ).toMatchObject({ ok: false, reason: expect.stringContaining('note') });
   });
 });

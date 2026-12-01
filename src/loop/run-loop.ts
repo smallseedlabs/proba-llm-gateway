@@ -34,7 +34,13 @@ import {
 import type { CapabilityNeed } from '../types/preflight.js';
 import { canonicalArgsHash } from '../audit/canonical.js';
 import { hashedLlmTurn } from '../audit/fingerprint.js';
-import type { BrainOutput, ContextPacket } from '../protocol.js';
+import type { BrainOutput, ContextPacket, StepType } from '../protocol.js';
+import { hasCompactAutonomousState, isAutonomousStepType } from '../preflight/intent.js';
+import {
+  AutonomousCircuitBreaker,
+  defaultAutonomousCircuitBreaker,
+  extractAutonomousCircuitInputs,
+} from './autonomous-circuit-breaker.js';
 import type { ApprovalGate } from '../ports/approval.js';
 import type { ContextPort } from '../ports/context.js';
 import { ContextClientError } from '../ports/context.js';
@@ -71,9 +77,19 @@ export interface LoopBodyDeps {
   actionOutcomeStore: ActionOutcomeStore;
   persist: (record: RunRecord) => Promise<void>;
   relay: (record: RunRecord) => Promise<void>;
+  autonomousCircuitBreaker?: AutonomousCircuitBreaker;
 }
 
 const CONTRACT_PLATFORMS = new Set(['meta', 'reddit']);
+
+const AUTONOMOUS_ALLOWED_VERBS = new Set([
+  'ads.create_campaign',
+  'ads.update_campaign',
+  'ads.pause_campaign',
+  'ads.platform_minimums',
+  'creative.generate_media',
+  'creative.draft_post',
+]);
 
 /** Runs Ads campaign-validate for a create, or for a plan card's proposed targeting. */
 export async function adsContractRefusal(
@@ -141,6 +157,38 @@ export async function runBoundedLoop(
     return runApprovedAction(deps, record, request, approvedAction, cancellation, usage);
   }
 
+  const isAutonomousWake = request.stepType === 'autonomous_signal';
+  const circuitBreaker = deps.autonomousCircuitBreaker ?? defaultAutonomousCircuitBreaker;
+  const circuitInputs = isAutonomousWake
+    ? extractAutonomousCircuitInputs(request, deps.config.ads?.goalCaps?.lifetimeCap)
+    : undefined;
+  if (isAutonomousWake && circuitInputs) {
+    const dayKey = deps.clock.isoNow().slice(0, 10);
+    const wakeCheck = circuitBreaker.checkWake({ ...circuitInputs, dayKey });
+    if (!wakeCheck.allowed) {
+      record.events.push(
+        gatewayAuditEvent(request, {
+          action: 'policy.denied',
+          outcome: 'denied',
+          occurredAt: deps.clock.isoNow(),
+          errorCode: wakeCheck.code,
+          errorMessage: wakeCheck.reason,
+          details: {
+            goalKey: circuitInputs.goalKey,
+            dayKey,
+            wakesToday: circuitBreaker.getWakesToday(circuitInputs.goalKey, dayKey),
+            ...(circuitInputs.goalTotal !== undefined ? { goalTotal: circuitInputs.goalTotal } : {}),
+            spentUsd: circuitBreaker.getSpentUsd(circuitInputs.goalKey),
+          },
+        })
+      );
+      return blockedSnapshot(deps, record, [
+        { type: 'capability', capability: 'run.budget', state: 'insufficient', message: wakeCheck.reason },
+      ]);
+    }
+    circuitBreaker.recordWake(circuitInputs.goalKey, dayKey, circuitInputs.externalWakesToday);
+  }
+
   const hardCap = Math.max(1, deps.config.limits.maxIterations) + 1;
   // The context packet is built once per Hub request and reused on every loop. The act-as
   // assertion Hub forwards is single-use at context-api (jti replay protection), so a second
@@ -196,13 +244,40 @@ export async function runBoundedLoop(
     }
     const iteration = usage.recordIteration();
     record.iteration = iteration;
+    if (isAutonomousWake && circuitInputs && n > 0) {
+      const costCheck = circuitBreaker.canContinueCost(
+        circuitInputs.goalKey,
+        circuitInputs.goalTotal,
+        circuitInputs.externalSpentUsd
+      );
+      if (!costCheck.allowed) {
+        record.events.push(
+          gatewayAuditEvent(request, {
+            action: 'policy.denied',
+            outcome: 'denied',
+            occurredAt: deps.clock.isoNow(),
+            errorCode: costCheck.code,
+            errorMessage: costCheck.reason,
+          })
+        );
+        return blockedSnapshot(deps, record, [
+          { type: 'capability', capability: 'run.budget', state: 'insufficient', message: costCheck.reason },
+        ]);
+      }
+    }
     const guardrails = deps.config.guardrails ?? NO_GUARDRAILS;
     const limbFilter = offeredToolFilter(preflight.offeredLimbs);
     // Operator guardrails can only remove verbs: a denied verb is not offered (and is refused if called anyway).
     // A brain campaign review is offered ONLY the reviewer verbs (notes; nothing executes). Other runs never see them.
+    // Autonomous/feedback steps are offered only bounded action verbs within the approved envelope.
     const reviewFacts = brainReview ? prepareBrainReview(record, request, packet, guardrails, deps.clock.now()) : undefined;
+    const autonomousStep = isAutonomousStepType(request.stepType);
     const toolFilter = (name: string) =>
-      (brainReview ? isReviewVerb(name) : limbFilter(name) && !isReviewVerb(name)) && verbMode(guardrails, name) !== 'deny';
+      (brainReview
+        ? isReviewVerb(name)
+        : autonomousStep
+          ? limbFilter(name) && AUTONOMOUS_ALLOWED_VERBS.has(name)
+          : limbFilter(name) && !isReviewVerb(name)) && verbMode(guardrails, name) !== 'deny';
     const brief: RunBriefFacts = {
       offeredTools: offeredTools(toolFilter).map((t) => t.name),
       deniedByGuardrails: Object.entries(guardrails.verbs).filter(([, mode]) => mode === 'deny').map(([name]) => name),
@@ -234,6 +309,45 @@ export async function runBoundedLoop(
     }
     const text = turn.message.content ?? '';
     if (brainReview) return finishBrainReview(deps, record, request, text);
+    if (
+      request.stepType === 'plan_goal' &&
+      request.userSuppliedInput?.landingPageUrl &&
+      !record.domainState.creative_draft &&
+      !record.domainState.planDraftNudged &&
+      /confirm.*(?:url|destination)|what (?:is|are) the (?:reel|video|page|product) (?:actually )?about|say the word|shall i draft|before i draft/i.test(
+        text
+      )
+    ) {
+      record.domainState.planDraftNudged = true;
+      record.messages.push({ role: 'assistant', content: text });
+      record.messages.push({
+        role: 'user',
+        content:
+          'The landingPageUrl is already confirmed by the operator. Do not ask what the Reel/page is about or ask permission to draft. Call creative.draft_post now with honest, claim-free copy (or report a verified hard budget/minimums impossibility if no cell can clear the platform floor).',
+      });
+      continue;
+    }
+    const oneClickActive = Boolean(
+      (request.command.payload as { oneClick?: unknown } | undefined)?.oneClick || record.domainState.oneClick
+    );
+    const hasCreatedCampaign =
+      Array.isArray(record.domainState.probaCampaigns) && record.domainState.probaCampaigns.length > 0;
+    if (
+      oneClickActive &&
+      record.domainState.creative_draft &&
+      !hasCreatedCampaign &&
+      !record.domainState.launchNudged &&
+      !brainReview
+    ) {
+      record.domainState.launchNudged = true;
+      record.messages.push({ role: 'assistant', content: text });
+      record.messages.push({
+        role: 'user',
+        content:
+          'The operator already clicked Approve & Launch (one-click launch grant is active). Do not ask them to say the word or confirm again. Call ads.create_campaign now for the approved cell(s) within the approved plan and caps.',
+      });
+      continue;
+    }
     return finish(deps, record, 'completed', [{ type: 'reply', text }]);
   }
   throw new BudgetExhaustedError(`iteration cap ${deps.config.limits.maxIterations} reached`);
@@ -246,6 +360,9 @@ async function loadContext(
   cancellation: Cancellation,
   usage: RunUsageLedger
 ): Promise<ContextPacket | undefined> {
+  if (hasCompactAutonomousState(request) && !request.actAsAssertion) {
+    return undefined;
+  }
   const testSkip = deps.config.env === 'test' && !request.actAsAssertion;
   if (!testSkip && (!request.actAsAssertion || !request.goalId || !request.threadId)) {
     throw new RequestValidationError('context enrichment requires actAsAssertion, goalId and threadId');
@@ -263,7 +380,7 @@ async function loadContext(
         goalId: request.goalId!,
         threadId: request.threadId!,
         stepId: request.stepId,
-        stepType: request.stepType,
+        stepType: request.stepType as StepType,
         budgetTokens: usage.contextBudgetTokens(),
       },
       { assertion, signal: cancellation.signal }
@@ -337,6 +454,11 @@ async function callLlm(
     turn.response = response;
     usage.recordLlmTurn(response);
     record.usage = usage.snapshot();
+    if (request.stepType === 'autonomous_signal' && typeof response.cost.estimate === 'number' && response.cost.estimate > 0) {
+      const circuitBreaker = deps.autonomousCircuitBreaker ?? defaultAutonomousCircuitBreaker;
+      const { goalKey } = extractAutonomousCircuitInputs(request, deps.config.ads?.goalCaps?.lifetimeCap);
+      circuitBreaker.recordCost(goalKey, response.cost.estimate);
+    }
     if (request.goalId && request.userId && typeof response.cost.estimate === 'number' && response.cost.estimate > 0) {
       void recordHubPaidAction({
         workspaceId: request.workspaceId,
@@ -747,6 +869,15 @@ async function dispatchTools(
     request.resume = undefined;
     await deps.persist(record);
     try {
+      const payload = request.command.payload;
+      if (payload && typeof payload === 'object') {
+        for (const key of ['oneClick', 'creative_draft', 'approvedPlan'] as const) {
+          const val = (payload as Record<string, unknown>)[key];
+          if (val && typeof val === 'object' && !Array.isArray(val) && record.domainState[key] === undefined) {
+            record.domainState[key] = val;
+          }
+        }
+      }
       const result = await deps.tools.execute(
         { callId: call.id, verb: decision.verb, args: decision.args, idempotencyKey: toolIdempotency },
         {
@@ -758,6 +889,7 @@ async function dispatchTools(
           signal: cancellation.signal,
           approval,
           domainState: record.domainState,
+          ...(request.goalSpendCaps ? { goalSpendCaps: request.goalSpendCaps } : {}),
         }
       );
       toolTurn.state = 'completed';

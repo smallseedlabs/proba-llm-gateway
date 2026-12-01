@@ -32,7 +32,7 @@ import type { ResearchArtifactStore } from '../ports/research.js';
 import { researchAcceptedNeed } from '../research/artifact.js';
 import { lookupCurrentArtifact } from '../research/gather.js';
 import { readUserSuppliedLanding } from '../research/input.js';
-import { resolveOperationIntent } from './intent.js';
+import { hasCompactAutonomousState, resolveOperationIntent } from './intent.js';
 import { evaluateBillingLock } from './locked-policy.js';
 import {
   BILLING_RELAXED_REASON,
@@ -141,6 +141,9 @@ export function mutateIntent(mutate: { verb: string; args: Record<string, unknow
   }
   if (mutate.verb.startsWith('research.')) {
     return { kind: 'research_mutate', requiresAds: false, requiresPage: false, spendClass: 'none' };
+  }
+  if (mutate.verb === 'ads.plan' || mutate.verb === 'ads.platform_minimums') {
+    return { kind: 'read_or_plan', requiresAds: false, requiresPage: false, spendClass: 'none' };
   }
   if (!mutate.verb.startsWith('ads.')) {
     return { kind: 'read_or_plan', requiresAds: false, requiresPage: false, spendClass: 'none' };
@@ -467,6 +470,10 @@ export async function runPreflight(
     }
 
     if (id === 'context.ready') {
+      if (hasCompactAutonomousState(request) && !request.actAsAssertion) {
+        remember(id, 'ready', 'compact Goal State Card supplied; skipping full chat history replay', false);
+        continue;
+      }
       if (!deps.config.context.baseUrl.trim()) {
         needs.push({
           type: 'capability',

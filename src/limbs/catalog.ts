@@ -380,6 +380,11 @@ export const VERB_CATALOG: readonly VerbDefinition[] = [
         name: { type: 'string', minLength: 1, maxLength: 200 },
         landingPageUrl: { type: 'string', minLength: 1, maxLength: 2048 },
         dailyBudget: { type: 'number' },
+        lifetimeBudget: {
+          type: 'number',
+          exclusiveMinimum: 0,
+          description: 'Optional lifetime budget cap in campaign currency.',
+        },
         currency: { type: 'string', minLength: 3, maxLength: 3 },
         platform: { type: 'string', enum: ['reddit', 'microsoft', 'google', 'meta'] },
         bidStrategy: {
@@ -416,6 +421,15 @@ export const VERB_CATALOG: readonly VerbDefinition[] = [
           ...ADS_TARGETING_SCHEMA,
           description: `Optional extra targeting. The operator-approved targeting is always applied as approved and cannot be replaced here. ${ADS_TARGETING_DESCRIPTION}`,
         },
+        schedule: {
+          type: 'object',
+          additionalProperties: false,
+          properties: {
+            startTime: { type: 'string', minLength: 1, maxLength: 64 },
+            endTime: { type: 'string', minLength: 1, maxLength: 64 },
+          },
+          description: 'Optional campaign schedule (ISO-8601 startTime / endTime).',
+        },
       },
     },
     risk: 'high',
@@ -438,6 +452,11 @@ export const VERB_CATALOG: readonly VerbDefinition[] = [
         probaCampaignId: { type: 'string', minLength: 1, maxLength: 128 },
         name: { type: 'string', minLength: 1, maxLength: 200 },
         dailyBudget: { type: 'number' },
+        lifetimeBudget: {
+          type: 'number',
+          exclusiveMinimum: 0,
+          description: 'Optional lifetime budget cap in campaign currency.',
+        },
         landingPageUrl: { type: 'string', minLength: 1, maxLength: 2048 },
       },
     },

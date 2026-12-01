@@ -7,6 +7,7 @@
  */
 
 import type { VerbDefinition } from '../types/limbs.js';
+import type { GoalSpendCaps } from '../limbs/plan-fit.js';
 import type { ApprovalDecision } from './approval.js';
 
 export interface LimbCall {
@@ -27,6 +28,8 @@ export interface LimbExecutionContext {
   approval: ApprovalDecision;
   /** Durable domain state for this run (page URL, Proba campaign ids). */
   domainState: Record<string, unknown>;
+  /** Per-goal spend caps from the Hub run request (tightened against env defaults by dispatcher). */
+  goalSpendCaps?: GoalSpendCaps;
 }
 
 export type LimbResult =

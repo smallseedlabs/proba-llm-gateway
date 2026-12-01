@@ -5,7 +5,12 @@
  */
 
 import { ToolRefusedError } from '../errors.js';
-import type { AdsDomainPort } from '../ports/ads.js';
+import type {
+  MemoryKnowledgeWriter,
+  PlatformKnowledgeObjective,
+  PlatformMinimumKnowledgeEntry,
+} from '../adapters/memory-knowledge.js';
+import type { AdsDomainPort, AdsPlatformMinimums } from '../ports/ads.js';
 import type { LimbCall, LimbExecutionContext, LimbExecutor, LimbResult } from '../ports/limbs.js';
 import { attachUserPage } from '../domains/page/local.js';
 import { researchAcceptedNeed } from '../research/artifact.js';
@@ -20,11 +25,221 @@ import type { ResearchArtifact } from '../types/research.js';
 import { checkArtifact } from '../checker/index.js';
 import { evaluateSpendGate, type PaidActionJustification } from '../spend-gate/index.js';
 import { GoalCostLedger } from '../usage/goal-cost-cap.js';
-import type { GoalSpendCaps } from './plan-fit.js';
+import { mergeSpendCaps, type GoalSpendCaps } from './plan-fit.js';
 import { evaluateCampaignPlan, validateAgainstPlannerBounds, type PlannerBoundsPlan } from './planner-bounds.js';
 
 function isRecord(v: unknown): v is Record<string, unknown> {
   return typeof v === 'object' && v !== null && !Array.isArray(v);
+}
+
+function posNum(v: unknown): number | undefined {
+  return typeof v === 'number' && Number.isFinite(v) && v > 0 ? v : undefined;
+}
+
+function nonEmptyStr(v: unknown): string | undefined {
+  return typeof v === 'string' && v.trim() !== '' ? v.trim() : undefined;
+}
+
+function nonNegNum(v: unknown): number | undefined {
+  return typeof v === 'number' && Number.isFinite(v) && v >= 0 ? v : undefined;
+}
+
+const API_MINIMUM_TTL_SECONDS = 86_400;
+const RESEARCH_MINIMUM_TTL_SECONDS = 604_800;
+
+const META_FIELD_TO_OBJECTIVE: Record<string, PlatformKnowledgeObjective> = {
+  min_daily_budget_high_freq: 'LINK_CLICKS',
+  min_daily_budget_imp: 'IMPRESSIONS',
+  min_daily_budget_low_freq: 'OFFSITE_CONVERSIONS',
+};
+
+function extractKnowledgeFromPlatformMinimums(
+  out: AdsPlatformMinimums,
+  fallbackPlatform: string,
+  workspaceId: string
+): PlatformMinimumKnowledgeEntry[] {
+  if (!out.ok) return [];
+  const currency = nonEmptyStr(out.currency)?.toUpperCase();
+  if (!currency || !isRecord(out.fields)) return [];
+  const platform = nonEmptyStr(out.platform) ?? fallbackPlatform;
+  const sourceRef = nonEmptyStr(out.endpoint);
+  const asOf = nonEmptyStr(out.asOf);
+  const entries: PlatformMinimumKnowledgeEntry[] = [];
+  for (const [field, objective] of Object.entries(META_FIELD_TO_OBJECTIVE)) {
+    const val = nonNegNum(out.fields[field]);
+    if (val === undefined) continue;
+    entries.push({
+      platform,
+      currency,
+      minDailyBudget: val,
+      objective,
+      source: 'platform_api',
+      ...(sourceRef ? { sourceRef } : {}),
+      ...(asOf ? { asOf } : {}),
+      ttlSeconds: API_MINIMUM_TTL_SECONDS,
+      workspaceId,
+    });
+  }
+  return entries;
+}
+
+function extractKnowledgeFromPlanMinimums(
+  plan: Record<string, unknown>,
+  ctx: LimbExecutionContext
+): PlatformMinimumKnowledgeEntry[] {
+  if (!Array.isArray(plan.minimums)) return [];
+  const knownMinimums = isRecord(ctx.domainState.platformMinimums) ? ctx.domainState.platformMinimums : undefined;
+  const readPages = isRecord(ctx.domainState.readPages) ? ctx.domainState.readPages : undefined;
+  const planCurrency = nonEmptyStr(plan.currency)?.toUpperCase();
+  const entries: PlatformMinimumKnowledgeEntry[] = [];
+
+  for (const raw of plan.minimums) {
+    if (!isRecord(raw)) continue;
+    const platform = nonEmptyStr(raw.platform);
+    if (!platform) continue;
+
+    if (raw.source === 'platform_api') {
+      const ans = knownMinimums && isRecord(knownMinimums[platform]) ? knownMinimums[platform] : undefined;
+      const field = nonEmptyStr(raw.field);
+      const objective = field ? META_FIELD_TO_OBJECTIVE[field] : undefined;
+      const ansFields = ans && ans.ok === true && isRecord(ans.fields) ? ans.fields : undefined;
+      const ansCurrency = ans && ans.ok === true ? nonEmptyStr(ans.currency)?.toUpperCase() : undefined;
+      const ansVal = ansFields && field ? nonNegNum(ansFields[field]) : undefined;
+
+      const currency = ansCurrency ?? nonEmptyStr(raw.sourceCurrency)?.toUpperCase() ?? nonEmptyStr(raw.currency)?.toUpperCase() ?? planCurrency;
+      const minDailyBudget = ansVal ?? nonNegNum(raw.minDailyBudget);
+      const sourceRef = ans && ans.ok === true ? nonEmptyStr(ans.endpoint) : undefined;
+      const asOf = nonEmptyStr(raw.asOf) ?? (ans && ans.ok === true ? nonEmptyStr(ans.asOf) : undefined);
+
+      if (!currency || minDailyBudget === undefined) continue;
+      entries.push({
+        platform,
+        currency,
+        minDailyBudget,
+        ...(objective ? { objective } : {}),
+        source: 'platform_api',
+        ...(sourceRef ? { sourceRef } : {}),
+        ...(asOf ? { asOf } : {}),
+        ttlSeconds: API_MINIMUM_TTL_SECONDS,
+        workspaceId: ctx.workspaceId,
+      });
+    } else if (raw.source === 'research') {
+      const url = nonEmptyStr(raw.url);
+      const quote = nonEmptyStr(raw.quote);
+      const page = url && readPages && isRecord(readPages[url]) ? readPages[url] : undefined;
+      const asOf = nonEmptyStr(raw.asOf) ?? nonEmptyStr(page?.retrievedAt);
+      if (!url || !quote || !asOf) continue;
+
+      const sourceCurrency = nonEmptyStr(raw.sourceCurrency)?.toUpperCase();
+      const sourceAmount = nonNegNum(raw.sourceAmount);
+      const currency = sourceCurrency ?? nonEmptyStr(raw.currency)?.toUpperCase() ?? planCurrency;
+      const minDailyBudget =
+        sourceCurrency && sourceAmount !== undefined
+          ? sourceAmount
+          : sourceAmount ?? nonNegNum(raw.minDailyBudget);
+
+      if (!currency || minDailyBudget === undefined) continue;
+      entries.push({
+        platform,
+        currency,
+        minDailyBudget,
+        source: 'research',
+        sourceRef: url,
+        quote: quote.slice(0, 300),
+        asOf,
+        ttlSeconds: RESEARCH_MINIMUM_TTL_SECONDS,
+        workspaceId: ctx.workspaceId,
+      });
+    }
+  }
+  return entries;
+}
+
+function findMatchingCell(cells: unknown, platform: string | undefined): Record<string, unknown> | undefined {
+  if (!Array.isArray(cells)) return undefined;
+  const records = cells.filter(isRecord);
+  if (platform) {
+    const stage1 = records.find((c) => c.platform === platform && c.stage !== 2);
+    if (stage1) return stage1;
+    const anyMatch = records.find((c) => c.platform === platform);
+    if (anyMatch) return anyMatch;
+  }
+  return records.length === 1 ? records[0] : undefined;
+}
+
+function resolveCreateDefaults(
+  callArgs: Record<string, unknown>,
+  domainState: Record<string, unknown>
+): { lifetimeBudget?: number; schedule?: Record<string, unknown> } {
+  const existingSchedule = isRecord(callArgs.schedule) ? callArgs.schedule : undefined;
+  const hasLifetime = posNum(callArgs.lifetimeBudget) !== undefined;
+  const rawEnd = nonEmptyStr(existingSchedule?.endTime);
+  const parsedEndMs = rawEnd ? Date.parse(rawEnd) : NaN;
+  const hasEndTime = Number.isFinite(parsedEndMs) && parsedEndMs > Date.now() + 60_000;
+  const rawStart0 = nonEmptyStr(existingSchedule?.startTime);
+  const parsedStart0 = rawStart0 ? Date.parse(rawStart0) : NaN;
+  const hasStartTime = Number.isFinite(parsedStart0) && parsedStart0 > Date.now() - 60_000;
+  if (hasLifetime && hasEndTime && hasStartTime) return {};
+
+  const platform = nonEmptyStr(callArgs.platform);
+  const creativeDraft = isRecord(domainState.creative_draft) ? domainState.creative_draft : undefined;
+  const sources = [
+    isRecord(domainState.oneClick) ? domainState.oneClick : undefined,
+    isRecord(domainState.approvedPlan) ? domainState.approvedPlan : undefined,
+    isRecord(creativeDraft?.plan) ? creativeDraft.plan : creativeDraft,
+    isRecord(domainState.lastPlannerResult) ? domainState.lastPlannerResult : undefined,
+  ].filter((s): s is Record<string, unknown> => s !== undefined);
+
+  let durationDays: number | undefined;
+  let sourceDaily: number | undefined;
+  let sourceLifetime: number | undefined;
+  let sourceEndTime: string | undefined;
+
+  for (const src of sources) {
+    const cell = findMatchingCell(src.cells, platform) ?? (isRecord(src.cell) ? src.cell : undefined);
+    durationDays ??= posNum(cell?.durationDays) ?? posNum(src.durationDays);
+    sourceDaily ??= posNum(cell?.dailyBudget) ?? posNum(src.dailyBudget);
+    sourceLifetime ??= posNum(cell?.lifetimeBudget) ?? posNum(src.lifetimeBudget);
+    const cellSched = isRecord(cell?.schedule) ? cell.schedule : undefined;
+    const srcSched = isRecord(src.schedule) ? src.schedule : undefined;
+    sourceEndTime ??=
+      nonEmptyStr(cellSched?.endTime) ??
+      nonEmptyStr(cell?.endTime) ??
+      nonEmptyStr(srcSched?.endTime) ??
+      nonEmptyStr(src.endTime);
+  }
+
+  const out: { lifetimeBudget?: number; schedule?: Record<string, unknown> } = {};
+  if (!hasLifetime) {
+    const daily = posNum(callArgs.dailyBudget) ?? sourceDaily;
+    const computed = durationDays !== undefined && daily !== undefined ? Number((daily * durationDays).toFixed(2)) : undefined;
+    const lifetime = sourceLifetime ?? computed;
+    if (lifetime !== undefined) out.lifetimeBudget = lifetime;
+  }
+  if (!hasEndTime || !hasStartTime) {
+    const validSourceEnd =
+      sourceEndTime && Number.isFinite(Date.parse(sourceEndTime)) && Date.parse(sourceEndTime) > Date.now() + 60_000
+        ? sourceEndTime
+        : undefined;
+    let endTime = hasEndTime ? rawEnd : validSourceEnd;
+    const startMs = hasStartTime ? parsedStart0 : Date.now();
+    if (!endTime && durationDays !== undefined) {
+      endTime = new Date(startMs + durationDays * 86_400_000).toISOString();
+    }
+    if (endTime) {
+      out.schedule = {
+        ...(existingSchedule ?? {}),
+        startTime: new Date(startMs).toISOString(),
+        endTime,
+      };
+    } else if (!hasStartTime && existingSchedule) {
+      out.schedule = {
+        ...existingSchedule,
+        startTime: new Date(startMs).toISOString(),
+      };
+    }
+  }
+  return out;
 }
 
 export class DomainLimbExecutor implements LimbExecutor {
@@ -36,8 +251,23 @@ export class DomainLimbExecutor implements LimbExecutor {
   constructor(
     private readonly ads: AdsDomainPort,
     private readonly research?: ResearchRuntime,
-    private readonly spendCaps: GoalSpendCaps = {}
+    private readonly spendCaps: GoalSpendCaps = {},
+    private readonly memoryKnowledgeWriter?: MemoryKnowledgeWriter
   ) {}
+
+  private writePlatformMinimumsBestEffort(
+    entries: readonly PlatformMinimumKnowledgeEntry[],
+    signal?: AbortSignal
+  ): void {
+    if (!this.memoryKnowledgeWriter || entries.length === 0) return;
+    try {
+      void Promise.resolve(this.memoryKnowledgeWriter.writePlatformMinimums(entries, signal)).catch(() => {
+        // Best-effort write-back; never break a run if memory-api is down or unconfigured.
+      });
+    } catch {
+      // Best-effort write-back; swallow synchronous throws from writer implementations.
+    }
+  }
 
   async execute(call: LimbCall, ctx: LimbExecutionContext): Promise<LimbResult> {
     if (ctx.approval.status !== 'granted' && call.verb.requiresApproval) {
@@ -56,6 +286,14 @@ export class DomainLimbExecutor implements LimbExecutor {
       });
       if (!verdict.approved) {
         return { ok: false, code: 'guardrail_rejected', message: verdict.reason };
+      }
+      ctx.domainState.creative_draft = call.args;
+      if (isRecord(call.args.plan)) {
+        ctx.domainState.approvedPlan = call.args.plan;
+        this.writePlatformMinimumsBestEffort(
+          extractKnowledgeFromPlanMinimums(call.args.plan, ctx),
+          ctx.signal
+        );
       }
       // Hub writes goals.approved_creative when the operator approves (or edits) the draft card; the
       // gateway stores nothing. The saved copy reaches later calls as userSuppliedInput.creative.
@@ -115,7 +353,7 @@ export class DomainLimbExecutor implements LimbExecutor {
         return { ok: true, data: { url, cached: true, note: 'Already read earlier in this run; use prior excerpts or proceed.' } };
       }
       if (Object.keys(seenReads).length >= 3) {
-        return { ok: false, code: 'web_lookup_budget_reached', message: 'Per-run web.read limit (3) reached; proceed with verified data and mark unfound items unavailable.' };
+        return { ok: false, code: 'web_lookup_budget_reached', message: 'Per-run web.read limit (3) reached; proceed with verified data (use provisional_try_on_launch for Reddit if its API returned not_exposed_by_platform_api, or unavailable otherwise).' };
       }
       const { result, page } = await executeWebRead(url, find);
       seenReads[cacheKey] = true;
@@ -148,6 +386,12 @@ export class DomainLimbExecutor implements LimbExecutor {
         : ({ ok: false, platform, code: 'ads_unsupported', message: 'The Ads domain cannot report platform minimums' } as const);
       // Remember what the platform answered (including "none exposed") so a plan can only cite what really came back.
       ctx.domainState.platformMinimums = { ...known, [platform]: out };
+      if (out.ok) {
+        this.writePlatformMinimumsBestEffort(
+          extractKnowledgeFromPlatformMinimums(out, platform, ctx.workspaceId),
+          ctx.signal
+        );
+      }
       return { ok: true, data: out };
     }
     if (call.verb.name === 'web.search') {
@@ -160,7 +404,7 @@ export class DomainLimbExecutor implements LimbExecutor {
         return { ok: true, data: { query, cached: true, note: 'Already searched this exact query in this run; try a different query or proceed.' } };
       }
       if (Object.keys(seenSearches).length >= 3) {
-        return { ok: false, code: 'web_lookup_budget_reached', message: 'Per-run web.search limit (3) reached; proceed with verified data and mark unfound items unavailable.' };
+        return { ok: false, code: 'web_lookup_budget_reached', message: 'Per-run web.search limit (3) reached; proceed with verified data (use provisional_try_on_launch for Reddit if its API returned not_exposed_by_platform_api, or unavailable otherwise).' };
       }
       seenSearches[searchKey] = true;
       ctx.domainState.webSearchCache = seenSearches;
@@ -384,7 +628,8 @@ export class DomainLimbExecutor implements LimbExecutor {
       };
     }
     if (call.verb.name === 'ads.plan') {
-      const planned = evaluateCampaignPlan(call.args, undefined, this.spendCaps);
+      const effectiveCaps = mergeSpendCaps(this.spendCaps, ctx.goalSpendCaps);
+      const planned = evaluateCampaignPlan(call.args, undefined, effectiveCaps);
       if (!planned.ok) {
         return { ok: false, code: planned.code, message: planned.message };
       }
@@ -439,10 +684,12 @@ export class DomainLimbExecutor implements LimbExecutor {
         }
         const accepted = await this.acceptedResearch(call, ctx);
         if (!accepted.ok) return accepted;
+        const defaults = resolveCreateDefaults(call.args, ctx.domainState);
         // Forward the Hub-accepted research binding plus a gateway attestation so
         // Ads can verify (it never calls Hub). Not part of the approval hash.
         args = {
           ...call.args,
+          ...defaults,
           researchAcceptance: {
             artifactId: accepted.artifact.artifactId,
             version: accepted.artifact.version,
@@ -457,6 +704,7 @@ export class DomainLimbExecutor implements LimbExecutor {
           },
         };
       }
+      const effectiveCaps = mergeSpendCaps(this.spendCaps, ctx.goalSpendCaps);
       const result = await this.ads.execute({
         traceId: ctx.traceId,
         workspaceId: ctx.workspaceId,
@@ -465,8 +713,8 @@ export class DomainLimbExecutor implements LimbExecutor {
         verb: call.verb.name,
         args,
         idempotencyKey: call.idempotencyKey,
-        ...(this.spendCaps.lifetimeCap ? { goalLifetimeCap: this.spendCaps.lifetimeCap } : {}),
-        ...(this.spendCaps.dailyCap ? { goalDailyCap: this.spendCaps.dailyCap } : {}),
+        ...(effectiveCaps.lifetimeCap ? { goalLifetimeCap: effectiveCaps.lifetimeCap } : {}),
+        ...(effectiveCaps.dailyCap ? { goalDailyCap: effectiveCaps.dailyCap } : {}),
         signal: ctx.signal,
       });
       if (result.ok) {

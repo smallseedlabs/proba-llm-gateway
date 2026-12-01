@@ -34,7 +34,7 @@ export function resolvePageUrl(raw: string, baseUrl: string): string | undefined
     .trim()
     .replace(/^['"]|['"]$/g, '')
     .replace(/&amp;|&#0*38;|&#x0*26;/gi, '&');
-  if (!value || value.startsWith('data:') || value.startsWith('javascript:')) return undefined;
+  if (!value || /^(?:data|javascript|vbscript):/i.test(value)) return undefined;
   try {
     const url = new URL(value, baseUrl);
     if (url.protocol !== 'http:' && url.protocol !== 'https:') return undefined;

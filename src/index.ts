@@ -66,6 +66,7 @@ export {
   FailClosedApprovalGate,
   HttpAdsDomain,
   HttpContextClient,
+  HttpMemoryKnowledgeWriter,
   HttpLlmClient,
   LogAuditPublisher,
   RedisAuditPublisher,

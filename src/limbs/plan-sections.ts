@@ -35,7 +35,9 @@ export interface PlanRules {
 
 export interface MinimumsContext {
   /** ads.platform_minimums answers by platform, including "this platform exposes none". */
-  platformAnswers: Readonly<Record<string, { ok: boolean; currency?: string; asOf?: string; endpoint?: string; fields?: Record<string, number> } | undefined>>;
+  platformAnswers: Readonly<Record<string, { ok: boolean; code?: string; currency?: string; asOf?: string; endpoint?: string; fields?: Record<string, number> } | undefined>>;
+  /** Cached platform minimums from platform_knowledge, keyed by platform. */
+  platformKnowledge?: Readonly<Record<string, { minDailyBudget?: number; currency?: string } | undefined>>;
   /** Pages read with web.read this run, by url. */
   readPages: Readonly<Record<string, { retrievedAt: string; text: string } | undefined>>;
   /** True once web.search or web.read ran this run. */
@@ -48,10 +50,10 @@ export interface MinimumsContext {
 
 export interface PlanMinimum {
   platform: SupportedPlanPlatform;
-  /** Minimum daily budget per ad set in the plan currency; absent only when source is 'unavailable'. */
+  /** Minimum daily budget per ad set in the plan currency; absent only when source is 'unavailable' or 'provisional_try_on_launch'. */
   minDailyBudget?: number;
   currency?: string;
-  source: 'platform_api' | 'research' | 'unavailable';
+  source: 'platform_api' | 'research' | 'unavailable' | 'provisional_try_on_launch';
   /** platform_api: the platform's own field name the number came from. */
   field?: string;
   /** research: the page read this run, a verbatim quote from it, and the amount as printed there. */
@@ -262,12 +264,12 @@ export function checkPlan(raw: unknown, rules: PlanRules = DEFAULT_PLAN_RULES): 
  * result of this run (the platform's own API answer, or a page the run read with a verbatim quote), or the run must
  * show it tried both and could not find one. A cell never runs below a known platform minimum.
  */
-function checkMinimums(
+export function checkMinimums(
   rawMin: unknown,
   cells: ReadonlyArray<{ platform: SupportedPlanPlatform; dailyBudget: number }>,
   confidence: 'low' | 'medium' | 'high' | undefined,
   ctx: MinimumsContext,
-  successMetric?: SuccessMetric
+  successMetric?: SuccessMetric | 'impressions' | 'reach'
 ): { ok: true; minimums: PlanMinimum[]; evidence: PlanEvidence[] } | { ok: false; reason: string } {
   const entries = Array.isArray(rawMin) ? rawMin : [];
   if (rawMin !== undefined && !Array.isArray(rawMin)) return { ok: false, reason: 'plan.minimums must be a list' };
@@ -287,19 +289,24 @@ function checkMinimums(
       const amount = e.minDailyBudget;
       if (typeof amount !== 'number' || !Number.isFinite(amount) || amount < 0) return { ok: false, reason: `plan.minimums ${platform}: minDailyBudget must be a number taken from the ads.platform_minimums result` };
       const field = typeof e.field === 'string' ? e.field : undefined;
-      if (
-        platform === 'meta' &&
-        (successMetric === 'clicks' || successMetric === 'ctr' || successMetric === 'cpc') &&
-        typeof ans.fields.min_daily_budget_high_freq === 'number' &&
-        field &&
-        field !== 'min_daily_budget_high_freq'
-      ) {
+      const requiredMetaField =
+        platform === 'meta'
+          ? (successMetric === 'clicks' || successMetric === 'ctr' || successMetric === 'cpc') &&
+            typeof ans.fields.min_daily_budget_high_freq === 'number'
+            ? 'min_daily_budget_high_freq'
+            : (successMetric === 'impressions' || successMetric === 'reach') &&
+                typeof ans.fields.min_daily_budget_imp === 'number'
+              ? 'min_daily_budget_imp'
+              : undefined
+          : undefined;
+      if (requiredMetaField && field && field !== requiredMetaField) {
         return {
           ok: false,
-          reason: `plan.minimums meta: ${successMetric} (LINK_CLICKS) uses min_daily_budget_high_freq (${ans.fields.min_daily_budget_high_freq} ${ans.currency ?? ''}/day), not ${field}; update plan.minimums and reshape durationDays or objective so the cell clears it`,
+          reason: `plan.minimums meta: ${successMetric} uses ${requiredMetaField} (${ans.fields[requiredMetaField]} ${ans.currency ?? ''}/day), not ${field}; update plan.minimums and reshape durationDays or objective so the cell clears it`,
         };
       }
-      const values = field ? (field in ans.fields ? [ans.fields[field]!] : []) : Object.values(ans.fields);
+      const effectiveField = field ?? requiredMetaField;
+      const values = effectiveField ? (effectiveField in ans.fields ? [ans.fields[effectiveField]!] : []) : Object.values(ans.fields);
       const mismatch = !!(ctx.currency && ans.currency && ctx.currency.toUpperCase() !== ans.currency.toUpperCase());
       const fx = mismatch ? ctx.fxRates?.[`${ans.currency!.toUpperCase()}>${ctx.currency!.toUpperCase()}`] : undefined;
       if (mismatch && !fx) {
@@ -338,8 +345,30 @@ function checkMinimums(
       if (confidence === 'high') return { ok: false, reason: `plan.minimums ${platform}: with no known minimum the plan confidence cannot be high` };
       if (!note) return { ok: false, reason: `plan.minimums ${platform}: say what you tried and why no minimum could be found (note)` };
       out.push({ platform, source: 'unavailable', note });
+    } else if (e.source === 'provisional_try_on_launch') {
+      if (platform !== 'reddit') {
+        return { ok: false, reason: `plan.minimums ${platform}: provisional_try_on_launch is only supported for reddit` };
+      }
+      const ans = ctx.platformAnswers[platform];
+      if (!ans) {
+        return { ok: false, reason: 'plan.minimums reddit: call ads.platform_minimums for reddit before marking it provisional_try_on_launch' };
+      }
+      if (ans.ok) {
+        return { ok: false, reason: 'plan.minimums reddit: the platform did report minimums; use source platform_api' };
+      }
+      if (ans.code !== 'not_exposed_by_platform_api') {
+        return { ok: false, reason: 'plan.minimums reddit: provisional_try_on_launch requires ads.platform_minimums to return not_exposed_by_platform_api' };
+      }
+      const cached = ctx.platformKnowledge?.[platform];
+      if (cached && typeof cached.minDailyBudget === 'number' && Number.isFinite(cached.minDailyBudget)) {
+        return { ok: false, reason: 'plan.minimums reddit: platform_knowledge already has a cached floor; use that floor instead of provisional_try_on_launch' };
+      }
+      if (!note) {
+        return { ok: false, reason: 'plan.minimums reddit: explain why the minimum is provisional and will be verified on launch (note)' };
+      }
+      out.push({ platform, source: 'provisional_try_on_launch', note });
     } else {
-      return { ok: false, reason: `plan.minimums ${platform}: source must be platform_api, research or unavailable` };
+      return { ok: false, reason: `plan.minimums ${platform}: source must be platform_api, research, unavailable, or provisional_try_on_launch` };
     }
   }
   for (const platform of new Set(cells.map((c) => c.platform))) {

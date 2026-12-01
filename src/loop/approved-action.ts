@@ -277,6 +277,7 @@ export async function runApprovedAction(
         signal: cancellation.signal,
         approval: { status: 'granted', resume },
         domainState: record.domainState,
+        ...(request.goalSpendCaps ? { goalSpendCaps: request.goalSpendCaps } : {}),
       }
     );
     toolTurn.state = 'completed';
