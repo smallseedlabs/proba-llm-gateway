@@ -36,7 +36,9 @@ export class HttpMemoryKnowledgeWriter implements MemoryKnowledgeWriter {
   private readonly fetchImpl: typeof fetch;
 
   constructor(opts: HttpMemoryKnowledgeWriterOptions) {
-    this.baseUrl = opts.baseUrl.trim().replace(/\/+$/, '');
+    let base = opts.baseUrl.trim();
+    while (base.endsWith('/')) base = base.slice(0, -1);
+    this.baseUrl = base;
     this.token = (opts.token ?? '').trim();
     this.timeoutMs = opts.timeoutMs ?? 5_000;
     this.fetchImpl = opts.fetchImpl ?? fetch;

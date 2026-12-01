@@ -86,6 +86,9 @@ describe('DomainLimbExecutor goalSpendCaps & create defaults', () => {
     const executor = new DomainLimbExecutor({ execute: adsExecute } as never, await acceptedResearchRuntime());
     const createVerb = verbByName('ads.create_campaign')!;
 
+    const futureStartMs = Date.now() + 86_400_000;
+    const futureStartIso = new Date(futureStartMs).toISOString();
+    const expectedEndIso = new Date(futureStartMs + 7 * 86_400_000).toISOString();
     const res = await executor.execute(
       {
         callId: 'c3',
@@ -96,7 +99,7 @@ describe('DomainLimbExecutor goalSpendCaps & create defaults', () => {
           dailyBudget: 5,
           currency: 'GBP',
           platform: 'meta',
-          schedule: { startTime: '2026-12-01T00:00:00.000Z' },
+          schedule: { startTime: futureStartIso },
         },
         idempotencyKey: 'k3',
       },
@@ -124,8 +127,8 @@ describe('DomainLimbExecutor goalSpendCaps & create defaults', () => {
         args: expect.objectContaining({
           lifetimeBudget: 35,
           schedule: {
-            startTime: '2026-12-01T00:00:00.000Z',
-            endTime: '2026-12-08T00:00:00.000Z',
+            startTime: futureStartIso,
+            endTime: expectedEndIso,
           },
         }),
       })

@@ -178,7 +178,11 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): GatewayService
       maxBudgetTokens: envOptionalInt(env, 'CONTEXT_MAX_BUDGET_TOKENS', 1, 1_000_000),
     },
     memoryApi: {
-      baseUrl: (env.MEMORY_API_URL ?? '').trim().replace(/\/+$/, ''),
+      baseUrl: (() => {
+        let s = (env.MEMORY_API_URL ?? '').trim();
+        while (s.endsWith('/')) s = s.slice(0, -1);
+        return s;
+      })(),
       token: envSecret(env, 'MEMORY_API_TOKEN'),
       timeoutMs: envInt(env, 'MEMORY_API_TIMEOUT_MS', 5_000, 100, 30_000),
     },
