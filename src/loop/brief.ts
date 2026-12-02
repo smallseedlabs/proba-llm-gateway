@@ -59,8 +59,8 @@ const GROUNDING =
   'When there are no relevant examples or cases, research first and set plan.confidence to low; never fall back to a generic rule. Explain each choice in plan.reasons.';
 
 const CREATIVE_PROCESS =
-  'Creative process: When landing page evidence is thin (only brand-level findings, no product details), use web.read to read linked pages on the destination site (e.g. /about, /features) ' +
-  'and comparable ads/pages in the niche (bounded: max 3 extra reads). Save distilled learnings with creative.save_learning. ' +
+  'Creative process: When landing page evidence is thin (only brand-level findings, no product details), use web.read to read linked pages on the destination site ' +
+  'and comparable ads/pages in the niche (bounded: web.read is limited per run). Save distilled learnings with creative.save_learning. ' +
   'Then draft 3 candidate creatives. Compare each against the retrieved case studies (or search more with creative.search_cases). ' +
   'Pick the strongest and state why in plan.evidence. If the business offer is still unknown: operator mode asks one short question via the existing ask mechanism; ' +
   'managed mode picks the best honest option.';
