@@ -200,7 +200,8 @@ describe('DomainLimbExecutor learned constraints', () => {
       learnedConstraints,
     });
     const writePlatformMinimums = vi.fn().mockResolvedValue(undefined);
-    const memoryKnowledgeWriter: MemoryKnowledgeWriter = { writePlatformMinimums };
+    const writeCreativeCase = vi.fn().mockResolvedValue(null);
+    const memoryKnowledgeWriter: MemoryKnowledgeWriter = { writePlatformMinimums, writeCreativeCase };
     const executor = new DomainLimbExecutor(
       { execute: adsExecute } as never,
       await acceptedResearchRuntime(),
@@ -263,7 +264,8 @@ describe('DomainLimbExecutor learned constraints', () => {
       learnedConstraints,
     });
     const writePlatformMinimums = vi.fn().mockResolvedValue(undefined);
-    const memoryKnowledgeWriter: MemoryKnowledgeWriter = { writePlatformMinimums };
+    const writeCreativeCase = vi.fn().mockResolvedValue(null);
+    const memoryKnowledgeWriter: MemoryKnowledgeWriter = { writePlatformMinimums, writeCreativeCase };
     const executor = new DomainLimbExecutor(
       { execute: adsExecute } as never,
       await acceptedResearchRuntime(),
@@ -316,7 +318,8 @@ describe('DomainLimbExecutor learned constraints', () => {
 describe('DomainLimbExecutor platform minimums knowledge write-back', () => {
   it('triggers best-effort write-back on ads.platform_minimums when memoryKnowledgeWriter is provided', async () => {
     const writePlatformMinimums = vi.fn().mockResolvedValue(undefined);
-    const memoryKnowledgeWriter: MemoryKnowledgeWriter = { writePlatformMinimums };
+    const writeCreativeCase = vi.fn().mockResolvedValue(null);
+    const memoryKnowledgeWriter: MemoryKnowledgeWriter = { writePlatformMinimums, writeCreativeCase };
     const platformMinimums = vi.fn().mockResolvedValue({
       ok: true,
       platform: 'meta',
@@ -391,11 +394,13 @@ describe('DomainLimbExecutor platform minimums knowledge write-back', () => {
   it('never throws when memoryKnowledgeWriter rejects or throws synchronously', async () => {
     const rejectingWriter: MemoryKnowledgeWriter = {
       writePlatformMinimums: vi.fn().mockRejectedValue(new Error('memory-api down')),
+      writeCreativeCase: vi.fn().mockResolvedValue(null),
     };
     const throwingWriter: MemoryKnowledgeWriter = {
       writePlatformMinimums: vi.fn().mockImplementation(() => {
         throw new Error('sync failure');
       }),
+      writeCreativeCase: vi.fn().mockResolvedValue(null),
     };
     const platformMinimums = vi.fn().mockResolvedValue({
       ok: true,
@@ -435,11 +440,12 @@ describe('DomainLimbExecutor platform minimums knowledge write-back', () => {
 
   it('writes back sourced/dated research plan.minimums with 7-day TTL on creative.draft_post', async () => {
     const writePlatformMinimums = vi.fn().mockResolvedValue(undefined);
+    const writeCreativeCase = vi.fn().mockResolvedValue(null);
     const executor = new DomainLimbExecutor(
       { execute: vi.fn() } as never,
       await acceptedResearchRuntime(),
       {},
-      { writePlatformMinimums }
+      { writePlatformMinimums, writeCreativeCase }
     );
     const verb = verbByName('creative.draft_post')!;
     const res = await executor.execute(

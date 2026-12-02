@@ -26,6 +26,8 @@ export interface RunBriefFacts {
   review?: string;
   /** Spend caps and measurability the plan must fit (same for every destination). */
   planFit?: string;
+  /** Creative case studies retrieved for this run. */
+  creativeCases?: string;
 }
 
 /** Used only when the context packet carries no self memory (memory-api unavailable). The full self lives in proba-memory. */
@@ -52,9 +54,9 @@ function creativeLine(request: HubRunRequest | undefined): string {
  */
 const GROUNDING =
   'Decisions (which connected platforms, all at once or staged, budget split, creative, format, CTA, targeting, success metric, run length): ' +
-  'base each one on evidence you have in this run: past campaign outcomes and verified examples in the context below, and research.gather / web research results. ' +
+  'base each one on evidence you have in this run: past campaign outcomes and verified examples in the context below, creative case studies when available, and research.gather / web research results. ' +
   'Cite them in plan.evidence ({decision, source: example|research|metrics, ref, note}; ref = the example id or research finding id) and set plan.confidence (low|medium|high). ' +
-  'When there are no relevant examples, research first and set plan.confidence to low; never fall back to a generic rule. Explain each choice in plan.reasons.';
+  'When there are no relevant examples or cases, research first and set plan.confidence to low; never fall back to a generic rule. Explain each choice in plan.reasons.';
 
 function autonomousBriefSection(request: HubRunRequest | undefined): string {
   if (!request || !isAutonomousStepType(request.stepType)) return '';
@@ -94,6 +96,7 @@ export function runBriefText(request: HubRunRequest | undefined, facts: RunBrief
       : 'Landing page: none supplied. Ask the operator for their landingPageUrl before calling research.gather or ads.create_campaign; never invent or default a URL.',
     creativeLine(request),
     GROUNDING,
+    facts.creativeCases ?? '',
     'You choose these yourself and put them on the creative.draft_post card (plan + targeting); the operator can override any of it.',
     'Invariants: match ads.create_campaign currency to the goal/workspace caps currency in context. Ads creates every campaign PAUSED with a lifetime cap and an end date; ' +
       'after a create succeeds say it was created paused and that nothing delivers or spends until it is activated; never call a paused campaign live. ' +

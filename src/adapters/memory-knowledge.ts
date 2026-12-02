@@ -29,12 +29,36 @@ export interface CachedPlatformKnowledge {
   observedAt?: string;
 }
 
+export interface CreativeCaseEntry {
+  id?: string;
+  kind: 'creative_case';
+  title: string;
+  situation: string;
+  weak_example: string;
+  strong_example: string;
+  why_it_works: string;
+  principles: readonly string[];
+  outcome?: string;
+  source: 'research' | 'campaign_result';
+  source_ref?: string;
+  score?: number;
+}
+
+export interface CreativeCaseSearchQuery {
+  query: string;
+  kind: 'creative_case';
+  k?: number;
+  platform?: string;
+}
+
 export interface MemoryKnowledgeReader {
   readPlatformMinimums(workspaceId: string, platforms: readonly string[], signal?: AbortSignal): Promise<readonly CachedPlatformKnowledge[]>;
+  searchCreativeCases(query: CreativeCaseSearchQuery, signal?: AbortSignal): Promise<readonly CreativeCaseEntry[]>;
 }
 
 export interface MemoryKnowledgeWriter {
   writePlatformMinimums(entries: readonly PlatformMinimumKnowledgeEntry[], signal?: AbortSignal): Promise<void>;
+  writeCreativeCase(entry: CreativeCaseEntry, signal?: AbortSignal): Promise<{ id: string } | null>;
 }
 
 export interface HttpMemoryKnowledgeWriterOptions {
@@ -42,6 +66,13 @@ export interface HttpMemoryKnowledgeWriterOptions {
   token?: string;
   timeoutMs?: number;
   fetchImpl?: typeof fetch;
+}
+
+const MAX_CASE_TEXT_TOKENS = 300;
+
+function truncateCaseText(text: string, maxChars: number = MAX_CASE_TEXT_TOKENS * 4): string {
+  if (text.length <= maxChars) return text;
+  return text.slice(0, maxChars) + '...';
 }
 
 export class HttpMemoryKnowledgeClient implements MemoryKnowledgeReader, MemoryKnowledgeWriter {
@@ -142,6 +173,102 @@ export class HttpMemoryKnowledgeClient implements MemoryKnowledgeReader, MemoryK
         }
       })
     );
+  }
+
+  async searchCreativeCases(query: CreativeCaseSearchQuery, signal?: AbortSignal): Promise<readonly CreativeCaseEntry[]> {
+    if (!this.baseUrl) return [];
+
+    try {
+      const url = `${this.baseUrl}/v1/knowledge/cases/search`;
+      const headers: Record<string, string> = { 
+        'Content-Type': 'application/json',
+        'Accept': 'application/json' 
+      };
+      if (this.token) {
+        headers.Authorization = `Bearer ${this.token}`;
+      }
+
+      const timeoutSignal = AbortSignal.timeout(this.timeoutMs);
+      const reqSignal = signal ? AbortSignal.any([signal, timeoutSignal]) : timeoutSignal;
+
+      const res = await this.fetchImpl(url, {
+        method: 'POST',
+        headers,
+        body: JSON.stringify(query),
+        signal: reqSignal,
+      });
+
+      if (!res.ok) return [];
+
+      const data = await res.json() as { cases?: unknown[] };
+      if (!data || !Array.isArray(data.cases)) return [];
+
+      const results: CreativeCaseEntry[] = [];
+      for (const entry of data.cases) {
+        if (entry && typeof entry === 'object' && entry !== null) {
+          const e = entry as Record<string, unknown>;
+          if (
+            typeof e.title === 'string' &&
+            typeof e.situation === 'string' &&
+            typeof e.weak_example === 'string' &&
+            typeof e.strong_example === 'string' &&
+            typeof e.why_it_works === 'string' &&
+            Array.isArray(e.principles) &&
+            (e.source === 'research' || e.source === 'campaign_result')
+          ) {
+            results.push({
+              id: typeof e.id === 'string' ? e.id : undefined,
+              kind: 'creative_case',
+              title: e.title,
+              situation: truncateCaseText(e.situation),
+              weak_example: truncateCaseText(e.weak_example),
+              strong_example: truncateCaseText(e.strong_example),
+              why_it_works: truncateCaseText(e.why_it_works),
+              principles: e.principles.filter((p): p is string => typeof p === 'string'),
+              outcome: typeof e.outcome === 'string' ? truncateCaseText(e.outcome) : undefined,
+              source: e.source as 'research' | 'campaign_result',
+              source_ref: typeof e.source_ref === 'string' ? e.source_ref : undefined,
+              score: typeof e.score === 'number' ? e.score : undefined,
+            });
+          }
+        }
+      }
+      return results;
+    } catch {
+      return [];
+    }
+  }
+
+  async writeCreativeCase(entry: CreativeCaseEntry, signal?: AbortSignal): Promise<{ id: string } | null> {
+    if (!this.baseUrl) return null;
+
+    try {
+      const url = `${this.baseUrl}/v1/knowledge/cases`;
+      const headers: Record<string, string> = { 
+        'Content-Type': 'application/json',
+        'Accept': 'application/json'
+      };
+      if (this.token) {
+        headers.Authorization = `Bearer ${this.token}`;
+      }
+
+      const timeoutSignal = AbortSignal.timeout(this.timeoutMs);
+      const reqSignal = signal ? AbortSignal.any([signal, timeoutSignal]) : timeoutSignal;
+
+      const res = await this.fetchImpl(url, {
+        method: 'POST',
+        headers,
+        body: JSON.stringify(entry),
+        signal: reqSignal,
+      });
+
+      if (!res.ok) return null;
+
+      const data = await res.json() as { id?: string };
+      return data && typeof data.id === 'string' ? { id: data.id } : null;
+    } catch {
+      return null;
+    }
   }
 }
 
