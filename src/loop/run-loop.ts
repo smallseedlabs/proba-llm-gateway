@@ -318,6 +318,20 @@ export async function runBoundedLoop(
         // Best-effort: creative cases are supplemental; planning continues without them when unavailable
       }
     }
+    // Populate learning field for autonomous_learning runs
+    let learningFacts: RunBriefFacts['learning'] | undefined;
+    if (request.stepType === 'autonomous_learning' && request.command.payload && typeof request.command.payload === 'object') {
+      const payload = request.command.payload as Record<string, unknown>;
+      if (payload.learning && typeof payload.learning === 'object') {
+        const learning = payload.learning as Record<string, unknown>;
+        learningFacts = {
+          examples: learning.examples as import('../learning/scheduler.js').LearningExamples | undefined,
+          constraints: learning.constraints as import('./learning-flow.js').LearningRunConstraints,
+          needs: (learning.needs && Array.isArray(learning.needs) ? learning.needs : []) as import('../learning/needs.js').LearningNeed[],
+        };
+      }
+    }
+
 
     const brief: RunBriefFacts = {
       offeredTools: offeredTools(toolFilter).map((t) => t.name),
@@ -325,6 +339,7 @@ export async function runBoundedLoop(
       ...(reviewFacts ? { review: brainReviewBrief(request, reviewFacts) } : {}),
       planFit: spendCapsBriefText(mergeSpendCaps(deps.config.ads?.goalCaps ?? {}, request.goalSpendCaps), request.userSuppliedInput?.conversionTracking?.verified === true),
       ...(creativeCasesText ? { creativeCases: creativeCasesText } : {}),
+      ...(learningFacts ? { learning: learningFacts } : {}),
     };
     record.messages =
       record.messages.length === 0 ? initialMessages(packet, request, brief) : refreshSystem(record.messages, packet, request, brief);

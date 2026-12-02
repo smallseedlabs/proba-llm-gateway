@@ -30,10 +30,11 @@ export interface RunBriefFacts {
   planFit?: string;
   /** Creative case studies retrieved for this run. */
   creativeCases?: string;
-  /** Learning run examples and constraints; present only for autonomous_learning runs. */
+  /** Learning run examples, constraints and pending needs; present only for autonomous_learning runs. */
   learning?: {
     examples: LearningExamples | undefined;
     constraints: LearningRunConstraints;
+    needs: import('../learning/needs.js').LearningNeed[];
   };
 }
 
