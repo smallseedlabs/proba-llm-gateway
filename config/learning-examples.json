@@ -182,6 +182,29 @@
       "reasoning": "Negative lessons are valuable—they prevent repeated mistakes. Performance delta is clear (0.4% vs 1.2% baseline). Insight is actionable (avoid generic stock, use authentic visuals). Specific enough to guide future creative."
     }
   ],
+  "needFlagging": [
+    {
+      "id": "flag-gap-1",
+      "scenario": "Planning a Reddit campaign for B2B SaaS. creative.search_cases returned 0 results for 'Reddit B2B SaaS cold audience'.",
+      "noticed": "No matching creative cases exist for this combination. The brief shows no prior Reddit B2B campaigns in memory.",
+      "action": "Call brain.flag_learning_need with topic: 'Reddit targeting and creative for B2B SaaS cold audience', why: 'No cases matched. Planning Reddit for B2B tool launch but no prior examples to guide targeting/creative approach', evidence: 'creative.search_cases returned 0 results', platform: 'reddit'",
+      "reasoning": "Flagged the gap immediately when search returned nothing. The scheduler will research Reddit B2B best practices when needs exist."
+    },
+    {
+      "id": "flag-gap-2",
+      "scenario": "Operator rejected plan citing 'Meta Reels underperformed last time'. Campaign result shows 50% higher CPA than other formats.",
+      "noticed": "Past Reels campaign underperformed but no case study explains why. Memory has the metrics but not the lesson.",
+      "action": "Call brain.flag_learning_need with topic: 'Meta Reels performance factors and when to use vs Feed', why: 'Operator cited Reels underperformance. Campaign metrics show 50% higher CPA but no analysis exists on why or when Reels work', evidence: 'Campaign abc123 Reels CPA $45 vs Feed $30, same audience'",
+      "reasoning": "Operator feedback + metrics = learning signal. Flagged to research Reels best practices and save a case study on format selection."
+    },
+    {
+      "id": "flag-gap-3",
+      "scenario": "Unsure whether Google Ads minimum is per campaign or per ad group for this account currency.",
+      "noticed": "ads.platform_minimums returned 'not_exposed_by_platform_api'. web.read of Google Ads docs didn't clarify account-currency-specific rules.",
+      "action": "Call brain.flag_learning_need with topic: 'Google Ads minimum budget rules for non-USD accounts', why: 'Platform API didn't expose minimums, docs were generic USD examples, need account-currency-specific guidance', platform: 'google'",
+      "reasoning": "Legitimate knowledge gap blocking planning. Flagged to research and save platform knowledge on currency-specific minimums."
+    }
+  ],
   "guidingPrinciples": [
     "The Brain decides what to read, what to notice, and what to save—these examples show HOW, not WHAT.",
     "Save lessons that are: (1) verified from credible sources, (2) actionable for future campaigns, (3) specific with context, (4) significant in impact.",
