@@ -179,8 +179,8 @@ describe('fx.rate', () => {
   });
 });
 
-describe('provisional_try_on_launch for Reddit in multi-platform goals', () => {
-  it('accepts provisional_try_on_launch for reddit when API returns not_exposed_by_platform_api and platformKnowledge has no cached floor', () => {
+describe('provisional_try_on_launch: keep connected platforms with unknown minimums in the plan', () => {
+  it('accepts provisional_try_on_launch for any connected platform when API returns not_exposed_by_platform_api and platformKnowledge has no cached floor', () => {
     const multiCtx = ctx({
       currency: 'USD',
       platformAnswers: {
@@ -211,22 +211,46 @@ describe('provisional_try_on_launch for Reddit in multi-platform goals', () => {
     }
   });
 
-  it('refuses provisional_try_on_launch for non-reddit, missing/wrong API code, cached platformKnowledge, or missing note', () => {
-    const redditNotExposed = ctx({
+  it('accepts provisional_try_on_launch for meta when API returns not_exposed_by_platform_api', () => {
+    const metaNotExposed = ctx({
+      currency: 'USD',
       platformAnswers: {
         meta: { ok: false, code: 'not_exposed_by_platform_api' },
-        reddit: { ok: false, code: 'not_exposed_by_platform_api' },
+      },
+    });
+    const res = checkMinimums(
+      [{ platform: 'meta', source: 'provisional_try_on_launch', note: 'Meta API does not expose floor; verify on launch' }],
+      [{ platform: 'meta', dailyBudget: 5 }],
+      'low',
+      metaNotExposed
+    );
+    expect(res.ok).toBe(true);
+    if (res.ok) {
+      expect(res.minimums[0]).toEqual({
+        platform: 'meta',
+        source: 'provisional_try_on_launch',
+        note: 'Meta API does not expose floor; verify on launch',
+      });
+    }
+  });
+
+  it('accepts provisional_try_on_launch when API returns provider_error', () => {
+    const providerError = ctx({
+      platformAnswers: {
+        reddit: { ok: false, code: 'provider_error' },
       },
     });
     expect(
       checkMinimums(
-        [{ platform: 'meta', source: 'provisional_try_on_launch', note: 'trying meta' }],
-        [{ platform: 'meta', dailyBudget: 5 }],
+        [{ platform: 'reddit', source: 'provisional_try_on_launch', note: 'Platform API error; verify minimum on launch' }],
+        [{ platform: 'reddit', dailyBudget: 5 }],
         'low',
-        redditNotExposed
-      )
-    ).toMatchObject({ ok: false, reason: expect.stringContaining('only supported for reddit') });
+        providerError
+      ).ok
+    ).toBe(true);
+  });
 
+  it('refuses provisional_try_on_launch with wrong API code, cached platformKnowledge, or missing note', () => {
     expect(
       checkMinimums(
         [{ platform: 'reddit', source: 'provisional_try_on_launch', note: 'no code' }],
@@ -234,7 +258,7 @@ describe('provisional_try_on_launch for Reddit in multi-platform goals', () => {
         'low',
         ctx({ platformAnswers: { reddit: { ok: false, code: 'ads_unreachable' } } })
       )
-    ).toMatchObject({ ok: false, reason: expect.stringContaining('not_exposed_by_platform_api') });
+    ).toMatchObject({ ok: false, reason: expect.stringMatching(/not_exposed_by_platform_api or provider_error/) });
 
     expect(
       checkMinimums(
@@ -248,6 +272,11 @@ describe('provisional_try_on_launch for Reddit in multi-platform goals', () => {
       )
     ).toMatchObject({ ok: false, reason: expect.stringContaining('platform_knowledge already has a cached floor') });
 
+    const redditNotExposed = ctx({
+      platformAnswers: {
+        reddit: { ok: false, code: 'not_exposed_by_platform_api' },
+      },
+    });
     expect(
       checkMinimums(
         [{ platform: 'reddit', source: 'provisional_try_on_launch' }],
@@ -256,5 +285,120 @@ describe('provisional_try_on_launch for Reddit in multi-platform goals', () => {
         redditNotExposed
       )
     ).toMatchObject({ ok: false, reason: expect.stringContaining('note') });
+  });
+
+  it('rejects unavailable for connected platforms that returned not_exposed_by_platform_api', () => {
+    const unavailableEntry = { platform: 'reddit', source: 'unavailable', note: 'API exposes none; docs searched, no figure' };
+    const redditNotExposed = ctx({
+      platformAnswers: { reddit: { ok: false, code: 'not_exposed_by_platform_api' } },
+      searched: true,
+    });
+    expect(
+      checkMinimums(
+        [unavailableEntry],
+        [{ platform: 'reddit', dailyBudget: 5 }],
+        'low',
+        redditNotExposed
+      )
+    ).toMatchObject({ ok: false, reason: expect.stringMatching(/use source provisional_try_on_launch.*not unavailable/) });
+  });
+
+  it('rejects unavailable for connected platforms that returned provider_error', () => {
+    const unavailableEntry = { platform: 'meta', source: 'unavailable', note: 'Provider error' };
+    const metaProviderError = ctx({
+      platformAnswers: { meta: { ok: false, code: 'provider_error' } },
+      searched: true,
+    });
+    expect(
+      checkMinimums(
+        [unavailableEntry],
+        [{ platform: 'meta', dailyBudget: 5 }],
+        'low',
+        metaProviderError
+      )
+    ).toMatchObject({ ok: false, reason: expect.stringMatching(/use source provisional_try_on_launch.*not unavailable/) });
+  });
+
+  it('accepts unavailable for platforms with other error codes after search', () => {
+    const unavailableEntry = { platform: 'reddit', source: 'unavailable', note: 'API unreachable; docs searched, no figure' };
+    const redditUnreachable = ctx({
+      platformAnswers: { reddit: { ok: false, code: 'ads_unreachable' } },
+      searched: true,
+    });
+    expect(
+      checkMinimums(
+        [unavailableEntry],
+        [{ platform: 'reddit', dailyBudget: 5 }],
+        'low',
+        redditUnreachable
+      ).ok
+    ).toBe(true);
+  });
+
+  it('provisional cells skip minimum budget checks (minimum is verified at launch)', () => {
+    const provisionalCtx = ctx({
+      currency: 'USD',
+      platformAnswers: {
+        reddit: { ok: false, code: 'not_exposed_by_platform_api' },
+        meta: { ok: true, currency: 'USD', fields: { min_daily_budget_high_freq: 10 } },
+      },
+    });
+    // Reddit cell with low budget passes because it's provisional (no minDailyBudget to check)
+    const res = checkMinimums(
+      [
+        { platform: 'reddit', source: 'provisional_try_on_launch', note: 'Reddit minimum unknown; verify on launch' },
+        { platform: 'meta', source: 'platform_api', field: 'min_daily_budget_high_freq', minDailyBudget: 10 },
+      ],
+      [
+        { platform: 'reddit', dailyBudget: 2 }, // Low budget, would fail if minimum was known
+        { platform: 'meta', dailyBudget: 10 },
+      ],
+      'medium',
+      provisionalCtx,
+      'clicks'
+    );
+    expect(res.ok).toBe(true);
+    if (res.ok) {
+      const redditMin = res.minimums.find((m) => m.platform === 'reddit');
+      expect(redditMin?.source).toBe('provisional_try_on_launch');
+      expect(redditMin?.minDailyBudget).toBeUndefined();
+    }
+  });
+
+  it('complete plan with provisional platform passes all checks and flows through', () => {
+    const multiPlatformPlan = {
+      platform: 'meta' as const,
+      successMetric: 'clicks' as const,
+      durationDays: 7,
+      dailyBudget: 15,
+      cells: [
+        { platform: 'meta' as const, dailyBudget: 10 },
+        { platform: 'reddit' as const, dailyBudget: 5 },
+      ],
+      minimums: [
+        { platform: 'meta', source: 'platform_api', field: 'min_daily_budget_high_freq', minDailyBudget: 10 },
+        { platform: 'reddit', source: 'provisional_try_on_launch', note: 'Reddit API does not expose minimums; will verify at launch' },
+      ],
+      confidence: 'low' as const,
+      reasons: { platforms: 'Multi-platform test' },
+    };
+    const multiCtx = ctx({
+      currency: 'USD',
+      platformAnswers: {
+        meta: { ok: true, currency: 'USD', asOf: '2026-11-29T00:00:00Z', endpoint: 'GET /act_1/minimum_budgets', fields: { min_daily_budget_high_freq: 10 } },
+        reddit: { ok: false, code: 'not_exposed_by_platform_api' },
+      },
+    });
+    const result = checkPlan(multiPlatformPlan, { ...DEFAULT_PLAN_RULES, minimumsContext: multiCtx });
+    if (!result.ok) {
+      console.error('Plan check failed:', result.reason);
+    }
+    expect(result.ok).toBe(true);
+    if (result.ok) {
+      expect(result.plan?.minimums).toHaveLength(2);
+      const redditMin = result.plan?.minimums?.find((m) => m.platform === 'reddit');
+      expect(redditMin?.source).toBe('provisional_try_on_launch');
+      expect(redditMin?.minDailyBudget).toBeUndefined();
+    }
   });
 });
