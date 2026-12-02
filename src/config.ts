@@ -55,6 +55,16 @@ function envList(env: NodeJS.ProcessEnv, name: string, fallback: readonly string
     .filter((s) => s.length > 0);
 }
 
+function envPositiveInt(env: NodeJS.ProcessEnv, name: string, fallback: number): number {
+  const raw = env[name]?.trim();
+  if (!raw) return fallback;
+  const parsed = Number(raw);
+  if (!Number.isInteger(parsed) || parsed <= 0) {
+    throw new ConfigError(`${name} must be a positive integer`);
+  }
+  return parsed;
+}
+
 function envSecret(env: NodeJS.ProcessEnv, name: string): string {
   const filePath = env[`${name}_FILE`]?.trim();
   if (filePath) {
@@ -272,6 +282,23 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): GatewayService
       workspaceId: (env.GATEWAY_ADMIN_WORKSPACE_ID ?? 'seedbed').trim() || 'seedbed',
     },
     guardrailsFile: (env.GATEWAY_GUARDRAILS_FILE ?? '').trim() || undefined,
+    learning: {
+      enabled: envBool(env, 'LEARNING_ENABLED', nodeEnv !== 'test'),
+      scheduleMs: envPositiveInt(env, 'LEARNING_SCHEDULE_MS', 86_400_000),
+      maxWebReads: envPositiveInt(env, 'LEARNING_MAX_WEB_READS', 6),
+      maxSaves: envPositiveInt(env, 'LEARNING_MAX_SAVES', 5),
+      maxCostUsd: envOptionalNumber(env, 'LEARNING_MAX_COST_USD') ?? 2.0,
+      allowedSources: envList(env, 'LEARNING_ALLOWED_SOURCES', [
+        'https://www.facebook.com/business/',
+        'https://business.facebook.com/',
+        'https://redditinc.com/',
+        'https://www.redditinc.com/',
+        'https://blog.google/products/ads/',
+        'https://ads.google.com/intl/',
+        'https://support.google.com/google-ads/',
+      ]),
+      examplesFile: (env.LEARNING_EXAMPLES_FILE ?? 'config/learning-examples.json').trim(),
+    },
   };
   return { ...config, guardrails: loadGuardrails(env, config.limits) };
 }

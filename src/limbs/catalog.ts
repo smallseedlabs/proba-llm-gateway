@@ -652,6 +652,56 @@ export const VERB_CATALOG: readonly VerbDefinition[] = [
     requiresApproval: false,
     allowlisted: true,
   }),
+  verb({
+    limb: 'creative',
+    verb: 'search_cases',
+    name: 'creative.search_cases',
+    description:
+      'Search creative case history (past learnings from campaign results and industry research) to find what worked or failed for similar audiences, platforms, or creative angles. Returns creative_case entries with source (research | campaign_result), lessons, and performance context. Use this to ground new creative decisions in past learnings.',
+    parameters: {
+      type: 'object',
+      additionalProperties: false,
+      properties: {
+        query: { type: 'string', minLength: 2, maxLength: 300, description: 'Search query for creative lessons (e.g. "Meta carousel ads for SaaS", "Reddit post CTR").' },
+        platform: { type: 'string', enum: ['meta', 'reddit', 'google', 'microsoft'], description: 'Filter by platform.' },
+        source: { type: 'string', enum: ['research', 'campaign_result'], description: 'Filter by source type (research or campaign_result).' },
+        limit: { type: 'number', minimum: 1, maximum: 20 },
+      },
+    },
+    risk: 'low',
+    sideEffecting: false,
+    requiresApproval: false,
+    allowlisted: true,
+  }),
+  verb({
+    limb: 'creative',
+    verb: 'save_learning',
+    name: 'creative.save_learning',
+    description:
+      'Save a creative case or platform knowledge lesson to memory for future runs. Use this after distilling insights from analytics, industry research, or platform updates. Source must be "research" (from web reading) or "campaign_result" (from analytics). Deduplication is handled by memory similarity.',
+    parameters: {
+      type: 'object',
+      additionalProperties: false,
+      required: ['title', 'lesson', 'source'],
+      properties: {
+        title: { type: 'string', minLength: 3, maxLength: 200, description: 'Short descriptive title for this learning.' },
+        lesson: { type: 'string', minLength: 10, maxLength: 2000, description: 'The distilled insight, what worked or did not work, and why.' },
+        source: { type: 'string', enum: ['research', 'campaign_result'], description: 'Source type: research (from web/industry) or campaign_result (from analytics).' },
+        sourceRef: { type: 'string', minLength: 1, maxLength: 256, description: 'Reference to the source (URL for research, campaign ID for campaign_result).' },
+        platform: { type: 'string', enum: ['meta', 'reddit', 'google', 'microsoft'], description: 'Platform this lesson applies to, if platform-specific.' },
+        tags: {
+          type: 'array',
+          maxItems: 8,
+          items: { type: 'string', minLength: 1, maxLength: 64 },
+          description: 'Tags for filtering (e.g. ["carousel", "saas", "low-budget"]).',
+        },
+      },
+    },
+    risk: 'low',
+    sideEffecting: true,
+    requiresApproval: false,
+    allowlisted: true,
+  }),
 ];
 
 export function verbByName(name: string): VerbDefinition | undefined {
