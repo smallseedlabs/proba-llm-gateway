@@ -284,7 +284,10 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): GatewayService
     guardrailsFile: (env.GATEWAY_GUARDRAILS_FILE ?? '').trim() || undefined,
     learning: {
       enabled: envBool(env, 'LEARNING_ENABLED', nodeEnv !== 'test'),
+      checkIntervalMs: envPositiveInt(env, 'LEARNING_CHECK_INTERVAL_MS', 1_800_000),
       scheduleMs: envPositiveInt(env, 'LEARNING_SCHEDULE_MS', 86_400_000),
+      maxRunsPerDay: envPositiveInt(env, 'LEARNING_MAX_RUNS_PER_DAY', 4),
+      maxDailyCostUsd: envOptionalNumber(env, 'LEARNING_MAX_DAILY_COST_USD') ?? 5.0,
       maxWebReads: envPositiveInt(env, 'LEARNING_MAX_WEB_READS', 6),
       maxSaves: envPositiveInt(env, 'LEARNING_MAX_SAVES', 5),
       maxCostUsd: envOptionalNumber(env, 'LEARNING_MAX_COST_USD') ?? 2.0,

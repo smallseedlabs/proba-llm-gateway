@@ -711,6 +711,74 @@ export const VERB_CATALOG: readonly VerbDefinition[] = [
     requiresApproval: false,
     allowlisted: true,
   }),
+  verb({
+    limb: 'brain',
+    verb: 'flag_learning_need',
+    name: 'brain.flag_learning_need',
+    description:
+      'Flag a learning need when you notice a gap: weak/no matching cases, unsure of a platform rule, campaign underperformed vs expectation, operator rejected/edited plan. Max 2 per run. The scheduler will start a learning run when needs exist.',
+    parameters: {
+      type: 'object',
+      required: ['topic', 'why'],
+      properties: {
+        topic: {
+          type: 'string',
+          maxLength: 200,
+          description: 'What knowledge gap you noticed (e.g. "Meta Reels targeting best practices", "Reddit performance benchmarks for SaaS")',
+        },
+        why: {
+          type: 'string',
+          maxLength: 500,
+          description: 'Why this matters and what triggered the need (e.g. "No cases matched Reels + cold audience", "Operator rejected plan citing Reddit underperformed")',
+        },
+        evidence: {
+          type: 'string',
+          maxLength: 300,
+          description: 'Supporting evidence (optional): search results, campaign metrics, operator feedback',
+        },
+        platform: {
+          type: 'string',
+          enum: ['meta', 'reddit', 'google', 'tiktok'],
+          description: 'Platform if platform-specific need',
+        },
+      },
+    },
+    risk: 'low',
+    sideEffecting: true,
+    requiresApproval: false,
+    allowlisted: true,
+  }),
+  verb({
+    limb: 'brain',
+    verb: 'resolve_learning_need',
+    name: 'brain.resolve_learning_need',
+    description:
+      'Resolve a learning need after researching it: mark as learned (you found and saved the answer) or dismissed (not actionable/relevant). Called during learning runs.',
+    parameters: {
+      type: 'object',
+      required: ['id', 'outcome'],
+      properties: {
+        id: {
+          type: 'string',
+          description: 'Need ID from the learning run brief',
+        },
+        outcome: {
+          type: 'string',
+          enum: ['learned', 'dismissed'],
+          description: 'learned: researched and saved the answer. dismissed: not actionable or relevant after investigation.',
+        },
+        note: {
+          type: 'string',
+          maxLength: 300,
+          description: 'Brief note on what you learned or why dismissed',
+        },
+      },
+    },
+    risk: 'low',
+    sideEffecting: true,
+    requiresApproval: false,
+    allowlisted: true,
+  }),
 ];
 
 export function verbByName(name: string): VerbDefinition | undefined {

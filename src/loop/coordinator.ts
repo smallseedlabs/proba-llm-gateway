@@ -62,6 +62,7 @@ export interface LoopCoordinatorDeps {
   actionOutcomeStore: ActionOutcomeStore;
   assertionKeys?: JWTVerifyGetKey;
   knowledge?: import('../adapters/memory-knowledge.js').MemoryKnowledgeReader & import('../adapters/memory-knowledge.js').MemoryKnowledgeWriter;
+  learningNeeds?: import('../learning/needs-port.js').LearningNeedsPort;
 }
 
 const TERMINAL: ReadonlySet<RunStatus> = new Set(['completed', 'failed', 'cancelled', 'paused', 'stopped', 'ambiguous']);
@@ -221,7 +222,7 @@ export class LoopCoordinator {
         usage: emptyUsageTotals(),
         llmTurns: [],
         toolTurns: [],
-        domainState: {},
+        domainState: (request.stepType === "autonomous_learning" && request.command.payload && typeof request.command.payload === "object" && (request.command.payload as Record<string,unknown>).learning && typeof (request.command.payload as Record<string,unknown>).learning === "object" && ((request.command.payload as Record<string,unknown>).learning as Record<string,unknown>).constraints) ? { learningConstraints: ((request.command.payload as Record<string,unknown>).learning as Record<string,unknown>).constraints } : {},
         events: [
           gatewayAuditEvent(request, {
             action: 'command.accepted',
@@ -290,6 +291,7 @@ export class LoopCoordinator {
       actionPolicyStore: this.deps.actionPolicyStore,
       actionOutcomeStore: this.deps.actionOutcomeStore,
       knowledge: this.deps.knowledge,
+      learningNeeds: this.deps.learningNeeds,
       persist: (row: RunRecord) => this.deps.runs.put(row),
       relay: (row: RunRecord) => this.relay(row),
     };

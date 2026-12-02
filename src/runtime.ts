@@ -77,6 +77,7 @@ export interface GatewayRuntime {
   clock: Clock;
   logger: Logger;
   llm: LlmClient;
+  learningScheduler?: import('./learning/scheduler.js').LearningScheduler;
   ready(): Promise<Record<string, 'ok' | 'fail'>>;
   close(): Promise<void>;
 }
@@ -237,7 +238,27 @@ export async function createRuntime(config: GatewayServiceConfig, overrides: Run
         fetchImpl: overrides.fetch,
       })
     : undefined;
-  const tools = overrides.tools ?? new DomainLimbExecutor(ads, researchRuntime, config.ads.goalCaps, memoryKnowledgeClient, memoryKnowledgeClient);
+  // Bridge so tools/coordinator can record needs before LearningScheduler exists.
+  const learningNeedsBridge: import('./learning/needs-port.js').LearningNeedsPort & {
+    bind(port: import('./learning/needs-port.js').LearningNeedsPort): void;
+  } = (() => {
+    let target: import('./learning/needs-port.js').LearningNeedsPort | undefined;
+    return {
+      bind(port) {
+        target = port;
+      },
+      recordNeed(need) {
+        return target?.recordNeed(need) ?? { recorded: false };
+      },
+      resolveNeed(id, outcome, note) {
+        return target?.resolveNeed(id, outcome, note) ?? false;
+      },
+    };
+  })();
+
+  const tools =
+    overrides.tools ??
+    new DomainLimbExecutor(ads, researchRuntime, config.ads.goalCaps, memoryKnowledgeClient, memoryKnowledgeClient);
   const runs =
     overrides.runs ??
     (config.env === 'test' || !config.runStoreDir ? new MemoryRunStore(config.env) : new FileRunStore(config.runStoreDir));
@@ -277,7 +298,31 @@ export async function createRuntime(config: GatewayServiceConfig, overrides: Run
     actionOutcomeStore,
     assertionKeys,
     knowledge: memoryKnowledgeClient,
+    learningNeeds: learningNeedsBridge,
   });
+
+  let learningScheduler: import('./learning/scheduler.js').LearningScheduler | undefined;
+  if (config.learning.enabled && config.env !== 'test') {
+    const { LearningScheduler } = await import('./learning/scheduler.js');
+    const { startLearningRun } = await import('./loop/start-learning-run.js');
+    
+    learningScheduler = new LearningScheduler(
+      {
+        ...config.learning,
+        runStoreDir: config.runStoreDir,
+      },
+      clock,
+      logger,
+      async (needs) => {
+        const examples = learningScheduler?.getExamples();
+        return await startLearningRun(coordinator, config, examples, needs);
+      }
+    );
+    learningNeedsBridge.bind(learningScheduler);
+    if (tools instanceof DomainLimbExecutor) {
+      tools.setLearningNeeds(learningScheduler);
+    }
+  }
 
   return {
     config,
@@ -288,6 +333,7 @@ export async function createRuntime(config: GatewayServiceConfig, overrides: Run
     clock,
     logger,
     llm,
+    learningScheduler,
     async ready() {
       const checks: Record<string, 'ok' | 'fail'> = { config: 'ok' };
       if (config.audit.kind === 'log') {

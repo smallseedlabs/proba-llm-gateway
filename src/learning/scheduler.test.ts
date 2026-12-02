@@ -5,16 +5,20 @@ import { createLogger } from '../logger.js';
 
 describe('LearningScheduler', () => {
   it('does not start when disabled', () => {
-    const onRun = vi.fn().mockResolvedValue(undefined);
+    const onRun = vi.fn().mockResolvedValue('run-id');
     const scheduler = new LearningScheduler(
       {
         enabled: false,
-        scheduleMs: 1000,
+        checkIntervalMs: 1000,
+        scheduleMs: 86_400_000,
+        maxRunsPerDay: 4,
+        maxDailyCostUsd: 5.0,
         maxWebReads: 6,
         maxSaves: 5,
         maxCostUsd: 2.0,
         allowedSources: [],
         examplesFile: 'config/learning-examples.json',
+        runStoreDir: '',
       },
       new SystemClock(),
       createLogger('silent'),
@@ -27,16 +31,20 @@ describe('LearningScheduler', () => {
   });
 
   it('loads examples file on start', () => {
-    const onRun = vi.fn().mockResolvedValue(undefined);
+    const onRun = vi.fn().mockResolvedValue('run-id');
     const scheduler = new LearningScheduler(
       {
         enabled: true,
+        checkIntervalMs: 1_800_000,
         scheduleMs: 86_400_000,
+        maxRunsPerDay: 4,
+        maxDailyCostUsd: 5.0,
         maxWebReads: 6,
         maxSaves: 5,
         maxCostUsd: 2.0,
         allowedSources: [],
         examplesFile: 'config/learning-examples.json',
+        runStoreDir: '',
       },
       new SystemClock(),
       createLogger('silent'),

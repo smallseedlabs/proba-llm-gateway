@@ -78,6 +78,7 @@ export interface LoopBodyDeps {
   actionPolicyStore: ActionPolicyStore;
   actionOutcomeStore: ActionOutcomeStore;
   knowledge?: import('../adapters/memory-knowledge.js').MemoryKnowledgeReader & import('../adapters/memory-knowledge.js').MemoryKnowledgeWriter;
+  learningNeeds?: import('../learning/needs-port.js').LearningNeedsPort;
   persist: (record: RunRecord) => Promise<void>;
   relay: (record: RunRecord) => Promise<void>;
   autonomousCircuitBreaker?: AutonomousCircuitBreaker;
@@ -314,10 +315,40 @@ export async function runBoundedLoop(
         
         const cases = await fetchRelevantCases(deps.knowledge, caseContext, cancellation.signal);
         creativeCasesText = formatCasesForBrief(cases);
+        if (cases.length === 0 && deps.learningNeeds) {
+          const topic = [
+            'No matching creative cases',
+            caseContext.platform ? `for ${caseContext.platform}` : '',
+            caseContext.goalText ? `(${caseContext.goalText.slice(0, 80)})` : '',
+          ]
+            .filter(Boolean)
+            .join(' ');
+          deps.learningNeeds.recordNeed({
+            topic,
+            why: 'creative.search / fetchRelevantCases returned no case above the score threshold',
+            source: 'signal',
+            evidence: `query context: platform=${caseContext.platform ?? 'any'}; goalMetric=${caseContext.goalMetric ?? 'n/a'}`,
+            ...(caseContext.platform ? { platform: caseContext.platform } : {}),
+          });
+        }
       } catch {
         // Best-effort: creative cases are supplemental; planning continues without them when unavailable
       }
     }
+    // Populate learning field for autonomous_learning runs
+    let learningFacts: RunBriefFacts['learning'] | undefined;
+    if (request.stepType === 'autonomous_learning' && request.command.payload && typeof request.command.payload === 'object') {
+      const payload = request.command.payload as Record<string, unknown>;
+      if (payload.learning && typeof payload.learning === 'object') {
+        const learning = payload.learning as Record<string, unknown>;
+        learningFacts = {
+          examples: learning.examples as import('../learning/scheduler.js').LearningExamples | undefined,
+          constraints: learning.constraints as import('./learning-flow.js').LearningRunConstraints,
+          needs: (learning.needs && Array.isArray(learning.needs) ? learning.needs : []) as import('../learning/needs.js').LearningNeed[],
+        };
+      }
+    }
+
 
     const brief: RunBriefFacts = {
       offeredTools: offeredTools(toolFilter).map((t) => t.name),
@@ -325,6 +356,7 @@ export async function runBoundedLoop(
       ...(reviewFacts ? { review: brainReviewBrief(request, reviewFacts) } : {}),
       planFit: spendCapsBriefText(mergeSpendCaps(deps.config.ads?.goalCaps ?? {}, request.goalSpendCaps), request.userSuppliedInput?.conversionTracking?.verified === true),
       ...(creativeCasesText ? { creativeCases: creativeCasesText } : {}),
+      ...(learningFacts ? { learning: learningFacts } : {}),
     };
     record.messages =
       record.messages.length === 0 ? initialMessages(packet, request, brief) : refreshSystem(record.messages, packet, request, brief);
@@ -838,6 +870,15 @@ async function dispatchTools(
           details: { askId, verb: decision.verb.name },
         })
       );
+      // Signal: operator rejected a plan/creative card — raw signal, not a judgement of why.
+      if (deps.learningNeeds && (decision.verb.name === 'creative.draft_post' || decision.verb.name === 'ads.plan')) {
+        deps.learningNeeds.recordNeed({
+          topic: `Operator rejected ${decision.verb.name}`,
+          why: 'Operator rejected or dismissed an approval card for a proposed plan/creative',
+          source: 'signal',
+          evidence: `verb=${decision.verb.name}; askId=${askId}`,
+        });
+      }
       request.resume = undefined;
       continue;
     }
@@ -928,6 +969,7 @@ async function dispatchTools(
           userId: request.userId,
           goalId: request.goalId,
           threadId: request.threadId,
+          stepType: request.stepType,
           traceId: request.traceId,
           signal: cancellation.signal,
           approval,

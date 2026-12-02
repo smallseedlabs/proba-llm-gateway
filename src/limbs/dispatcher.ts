@@ -20,6 +20,9 @@ import { normalizeLandingPageUrl } from '../research/input.js';
 import { executeWebSearch } from '../research/web-search.js';
 import { executeWebRead, type ReadPage } from '../research/web-read.js';
 import { executeFxRate } from '../research/fx-rate.js';
+import { enforceLearningVerb, enforceLearningSource, enforceLearningBudget, updateLearningBudget } from '../loop/learning-enforcement.js';
+import type { LearningRunConstraints } from '../loop/learning-flow.js';
+import type { LearningNeedsPort } from '../learning/needs-port.js';
 import { fetchHubGoalCostTotal, listHubAssets, recordHubPaidAction, saveHubAsset } from '../media/asset-store.js';
 import { fetchWikimediaStock, generateCreativeMedia, type MediaAspectRatio, type MediaKind, type MediaQuality, type MediaSource } from '../media/provider.js';
 import type { ResearchArtifact } from '../types/research.js';
@@ -249,14 +252,24 @@ export class DomainLimbExecutor implements LimbExecutor {
   private readonly gatheredUrlByRun = new Map<string, string>();
   private readonly goalCostLedger = new GoalCostLedger();
   private readonly creativeLearningsByRun = new Map<string, number>();
+  private readonly learningNeedsByRun = new Map<string, number>();
+  private learningNeeds?: LearningNeedsPort;
 
   constructor(
     private readonly ads: AdsDomainPort,
     private readonly research?: ResearchRuntime,
     private readonly spendCaps: GoalSpendCaps = {},
     private readonly memoryKnowledgeWriter?: MemoryKnowledgeWriter,
-    private readonly memoryKnowledgeReader?: MemoryKnowledgeReader
-  ) {}
+    private readonly memoryKnowledgeReader?: MemoryKnowledgeReader,
+    learningNeeds?: LearningNeedsPort
+  ) {
+    this.learningNeeds = learningNeeds;
+  }
+
+  /** Inject learning needs store after construction (runtime creates scheduler after tools). */
+  setLearningNeeds(port: LearningNeedsPort): void {
+    this.learningNeeds = port;
+  }
 
   private writePlatformMinimumsBestEffort(
     entries: readonly PlatformMinimumKnowledgeEntry[],
@@ -273,11 +286,68 @@ export class DomainLimbExecutor implements LimbExecutor {
   }
 
   async execute(call: LimbCall, ctx: LimbExecutionContext): Promise<LimbResult> {
+    // Learning run enforcement: check verb allowlist (fail-closed)
+    if (ctx.stepType === 'autonomous_learning') {
+      if (!isRecord(ctx.domainState.learningConstraints)) {
+        throw new ToolRefusedError('Learning constraints missing; refusing all tools in learning run (fail-closed)');
+      }
+      enforceLearningVerb(call.verb.name);
+    }
+    
     if (ctx.approval.status !== 'granted' && call.verb.requiresApproval) {
       throw new ToolRefusedError(`refusing ${call.verb.name}: Hub approval is not granted`);
     }
     if (call.verb.limb === 'page' && call.verb.verb === 'attach_user_page') {
       return attachUserPage(call, ctx);
+    }
+    if (call.verb.name === 'brain.flag_learning_need') {
+      if (!this.learningNeeds) {
+        return { ok: false, code: 'learning_unavailable', message: 'Learning needs store not configured' };
+      }
+      const count = this.learningNeedsByRun.get(ctx.traceId) ?? 0;
+      if (count >= 2) {
+        return { ok: false, code: 'rate_limit', message: 'brain.flag_learning_need is limited to 2 per run' };
+      }
+      const topic = typeof call.args.topic === 'string' ? call.args.topic.trim() : '';
+      const why = typeof call.args.why === 'string' ? call.args.why.trim() : '';
+      if (!topic || !why) {
+        return { ok: false, code: 'invalid_arguments', message: 'topic and why are required' };
+      }
+      const evidence = typeof call.args.evidence === 'string' && call.args.evidence.trim() ? call.args.evidence.trim() : undefined;
+      const platform = typeof call.args.platform === 'string' && call.args.platform.trim() ? call.args.platform.trim() : undefined;
+      const result = this.learningNeeds.recordNeed({
+        topic,
+        why,
+        source: 'brain',
+        ...(evidence ? { evidence } : {}),
+        ...(platform ? { platform } : {}),
+      });
+      if (result.recorded) {
+        this.learningNeedsByRun.set(ctx.traceId, count + 1);
+      }
+      return {
+        ok: true,
+        data: {
+          recorded: result.recorded,
+          deduped: result.deduped === true,
+          ...(result.id ? { id: result.id } : {}),
+          topic,
+          why,
+        },
+      };
+    }
+    if (call.verb.name === 'brain.resolve_learning_need') {
+      if (!this.learningNeeds) {
+        return { ok: false, code: 'learning_unavailable', message: 'Learning needs store not configured' };
+      }
+      const id = typeof call.args.id === 'string' ? call.args.id.trim() : '';
+      const outcome = typeof call.args.outcome === 'string' ? call.args.outcome : '';
+      if (!id || (outcome !== 'learned' && outcome !== 'dismissed')) {
+        return { ok: false, code: 'invalid_arguments', message: 'id and outcome (learned|dismissed) are required' };
+      }
+      const note = typeof call.args.note === 'string' ? call.args.note.trim() : undefined;
+      const resolved = this.learningNeeds.resolveNeed(id, outcome as 'learned' | 'dismissed', note);
+      return { ok: true, data: { resolved, id, outcome, note } };
     }
     if (call.verb.name === 'creative.search_cases') {
       if (!this.memoryKnowledgeReader) {
@@ -300,6 +370,17 @@ export class DomainLimbExecutor implements LimbExecutor {
       if (!this.memoryKnowledgeWriter) {
         return { ok: true, data: { saved: false, note: 'Memory service not configured; learning not saved' } };
       }
+      
+      // Learning run enforcement: check budget (fail-closed)
+      if (ctx.stepType === 'autonomous_learning') {
+        if (!isRecord(ctx.domainState.learningConstraints)) {
+          throw new ToolRefusedError('Learning constraints missing; refusing creative.save_learning in learning run (fail-closed)');
+        }
+        const constraints = ctx.domainState.learningConstraints as unknown as LearningRunConstraints;
+        enforceLearningBudget('creative.save_learning', constraints);
+        ctx.domainState.learningConstraints = updateLearningBudget(constraints, 'creative.save_learning');
+      }
+      
       const count = this.creativeLearningsByRun.get(ctx.traceId) ?? 0;
       if (count >= 3) {
         return { ok: false, code: 'rate_limit', message: 'creative.save_learning is limited to 3 saves per run' };
@@ -420,6 +501,18 @@ export class DomainLimbExecutor implements LimbExecutor {
     }
     if (call.verb.name === 'web.read') {
       const url = typeof call.args.url === 'string' ? call.args.url : '';
+      
+      // Learning run enforcement: check source allowlist and budget (fail-closed)
+      if (ctx.stepType === 'autonomous_learning') {
+        if (!isRecord(ctx.domainState.learningConstraints)) {
+          throw new ToolRefusedError('Learning constraints missing; refusing web.read in learning run (fail-closed)');
+        }
+        const constraints = ctx.domainState.learningConstraints as unknown as LearningRunConstraints;
+        enforceLearningSource(url, constraints);
+        enforceLearningBudget('web.read', constraints);
+        ctx.domainState.learningConstraints = updateLearningBudget(constraints, 'web.read');
+      }
+      
       const find = typeof call.args.find === 'string' ? call.args.find : undefined;
       const cacheKey = `${url}|${find ?? ''}`;
       const seenReads = (isRecord(ctx.domainState.webReadCache) ? ctx.domainState.webReadCache : {}) as Record<string, boolean>;
