@@ -315,6 +315,7 @@ export async function runBoundedLoop(
         const cases = await fetchRelevantCases(deps.knowledge, caseContext, cancellation.signal);
         creativeCasesText = formatCasesForBrief(cases);
       } catch {
+        // Best-effort: creative cases are supplemental; planning continues without them when unavailable
       }
     }
 
