@@ -200,7 +200,8 @@ describe('DomainLimbExecutor learned constraints', () => {
       learnedConstraints,
     });
     const writePlatformMinimums = vi.fn().mockResolvedValue(undefined);
-    const memoryKnowledgeWriter: MemoryKnowledgeWriter = { writePlatformMinimums };
+    const writeCreativeCase = vi.fn().mockResolvedValue(null);
+    const memoryKnowledgeWriter: MemoryKnowledgeWriter = { writePlatformMinimums, writeCreativeCase };
     const executor = new DomainLimbExecutor(
       { execute: adsExecute } as never,
       await acceptedResearchRuntime(),
@@ -263,7 +264,8 @@ describe('DomainLimbExecutor learned constraints', () => {
       learnedConstraints,
     });
     const writePlatformMinimums = vi.fn().mockResolvedValue(undefined);
-    const memoryKnowledgeWriter: MemoryKnowledgeWriter = { writePlatformMinimums };
+    const writeCreativeCase = vi.fn().mockResolvedValue(null);
+    const memoryKnowledgeWriter: MemoryKnowledgeWriter = { writePlatformMinimums, writeCreativeCase };
     const executor = new DomainLimbExecutor(
       { execute: adsExecute } as never,
       await acceptedResearchRuntime(),
@@ -316,7 +318,8 @@ describe('DomainLimbExecutor learned constraints', () => {
 describe('DomainLimbExecutor platform minimums knowledge write-back', () => {
   it('triggers best-effort write-back on ads.platform_minimums when memoryKnowledgeWriter is provided', async () => {
     const writePlatformMinimums = vi.fn().mockResolvedValue(undefined);
-    const memoryKnowledgeWriter: MemoryKnowledgeWriter = { writePlatformMinimums };
+    const writeCreativeCase = vi.fn().mockResolvedValue(null);
+    const memoryKnowledgeWriter: MemoryKnowledgeWriter = { writePlatformMinimums, writeCreativeCase };
     const platformMinimums = vi.fn().mockResolvedValue({
       ok: true,
       platform: 'meta',
@@ -391,11 +394,13 @@ describe('DomainLimbExecutor platform minimums knowledge write-back', () => {
   it('never throws when memoryKnowledgeWriter rejects or throws synchronously', async () => {
     const rejectingWriter: MemoryKnowledgeWriter = {
       writePlatformMinimums: vi.fn().mockRejectedValue(new Error('memory-api down')),
+      writeCreativeCase: vi.fn().mockResolvedValue(null),
     };
     const throwingWriter: MemoryKnowledgeWriter = {
       writePlatformMinimums: vi.fn().mockImplementation(() => {
         throw new Error('sync failure');
       }),
+      writeCreativeCase: vi.fn().mockResolvedValue(null),
     };
     const platformMinimums = vi.fn().mockResolvedValue({
       ok: true,
@@ -435,11 +440,12 @@ describe('DomainLimbExecutor platform minimums knowledge write-back', () => {
 
   it('writes back sourced/dated research plan.minimums with 7-day TTL on creative.draft_post', async () => {
     const writePlatformMinimums = vi.fn().mockResolvedValue(undefined);
+    const writeCreativeCase = vi.fn().mockResolvedValue(null);
     const executor = new DomainLimbExecutor(
       { execute: vi.fn() } as never,
       await acceptedResearchRuntime(),
       {},
-      { writePlatformMinimums }
+      { writePlatformMinimums, writeCreativeCase }
     );
     const verb = verbByName('creative.draft_post')!;
     const res = await executor.execute(
@@ -557,5 +563,145 @@ describe('DomainLimbExecutor platform minimums knowledge write-back', () => {
         },
       ])
     ).resolves.toBeUndefined();
+  });
+});
+
+describe('creative tools invariants', () => {
+  it('creative.search_cases returns empty when memory unavailable', async () => {
+    const executor = new DomainLimbExecutor(
+      { execute: vi.fn() } as never,
+      await acceptedResearchRuntime(),
+      {},
+      undefined,
+      undefined
+    );
+    const verb = verbByName('creative.search_cases')!;
+    const res = await executor.execute(
+      {
+        callId: 'c-search',
+        verb,
+        args: { query: 'test query' },
+        idempotencyKey: 'k-search',
+      },
+      {
+        workspaceId: 'seedbed',
+        userId: TEST_USER_ID,
+        goalId: TEST_GOAL_ID,
+        threadId: TEST_THREAD_ID,
+        traceId: 'trace-search',
+        signal: new AbortController().signal,
+        approval: { status: 'granted', resume: { askId: 'a-search', choice: 'approve' } },
+        domainState: {},
+      }
+    );
+    expect(res.ok).toBe(true);
+    if (res.ok) expect((res.data as { cases: unknown[] }).cases).toEqual([]);
+  });
+
+  it('creative.save_learning enforces rate limit of 3 per run', async () => {
+    const writeCreativeCase = vi.fn().mockResolvedValue({ id: 'case-123' });
+    const executor = new DomainLimbExecutor(
+      { execute: vi.fn() } as never,
+      await acceptedResearchRuntime(),
+      {},
+      { writePlatformMinimums: vi.fn(), writeCreativeCase }
+    );
+    const verb = verbByName('creative.save_learning')!;
+    const args = {
+      title: 'Test Case',
+      situation: {
+        businessType: 'B2B SaaS',
+        stage: 'growth',
+        audience: 'developers',
+        goal: 'traffic',
+        platform: 'reddit',
+        proofAvailable: true,
+      },
+      weak_example: 'Weak copy here',
+      strong_example: 'Strong copy here',
+      why_it_works: 'Why it works',
+      principles: ['principle1', 'principle2'],
+    };
+    const ctx = {
+      workspaceId: 'seedbed',
+      userId: TEST_USER_ID,
+      goalId: TEST_GOAL_ID,
+      threadId: TEST_THREAD_ID,
+      traceId: 'trace-rate-limit',
+      signal: new AbortController().signal,
+      approval: { status: 'granted' as const, resume: { askId: 'a-rl', choice: 'approve' as const } },
+      domainState: {},
+    };
+
+    const res1 = await executor.execute({ callId: 'c1', verb, args, idempotencyKey: 'k1' }, ctx);
+    expect(res1.ok).toBe(true);
+    if (res1.ok) expect((res1.data as { remaining: number }).remaining).toBe(2);
+
+    const res2 = await executor.execute({ callId: 'c2', verb, args, idempotencyKey: 'k2' }, ctx);
+    expect(res2.ok).toBe(true);
+    if (res2.ok) expect((res2.data as { remaining: number }).remaining).toBe(1);
+
+    const res3 = await executor.execute({ callId: 'c3', verb, args, idempotencyKey: 'k3' }, ctx);
+    expect(res3.ok).toBe(true);
+    if (res3.ok) expect((res3.data as { remaining: number }).remaining).toBe(0);
+
+    const res4 = await executor.execute({ callId: 'c4', verb, args, idempotencyKey: 'k4' }, ctx);
+    expect(res4.ok).toBe(false);
+    if (!res4.ok) expect(res4.code).toBe('rate_limit');
+  });
+
+  it('creative.save_learning returns success when memory unavailable (fail-soft)', async () => {
+    const executor = new DomainLimbExecutor(
+      { execute: vi.fn() } as never,
+      await acceptedResearchRuntime(),
+      {},
+      undefined,
+      undefined
+    );
+    const verb = verbByName('creative.save_learning')!;
+    const res = await executor.execute(
+      {
+        callId: 'c-save',
+        verb,
+        args: {
+          title: 'Test',
+          situation: {
+            businessType: 'SaaS',
+            audience: 'users',
+            goal: 'traffic',
+            platform: 'meta',
+            proofAvailable: false,
+          },
+          strong_example: 'Strong',
+          why_it_works: 'Why',
+          principles: ['p1'],
+        },
+        idempotencyKey: 'k-save',
+      },
+      {
+        workspaceId: 'seedbed',
+        userId: TEST_USER_ID,
+        goalId: TEST_GOAL_ID,
+        threadId: TEST_THREAD_ID,
+        traceId: 'trace-save',
+        signal: new AbortController().signal,
+        approval: { status: 'granted', resume: { askId: 'a-save', choice: 'approve' } },
+        domainState: {},
+      }
+    );
+    expect(res.ok).toBe(true);
+    if (res.ok) expect((res.data as { saved: boolean }).saved).toBe(false);
+  });
+
+  it('creative tools never spend (requiresApproval: false, risk: low)', () => {
+    const searchVerb = verbByName('creative.search_cases')!;
+    const saveVerb = verbByName('creative.save_learning')!;
+    
+    expect(searchVerb.requiresApproval).toBe(false);
+    expect(searchVerb.risk).toBe('low');
+    expect(searchVerb.sideEffecting).toBe(false);
+    
+    expect(saveVerb.requiresApproval).toBe(false);
+    expect(saveVerb.risk).toBe('low');
   });
 });

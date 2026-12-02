@@ -276,6 +276,7 @@ export async function createRuntime(config: GatewayServiceConfig, overrides: Run
     actionPolicyStore,
     actionOutcomeStore,
     assertionKeys,
+    knowledge: memoryKnowledgeClient,
   });
 
   return {
