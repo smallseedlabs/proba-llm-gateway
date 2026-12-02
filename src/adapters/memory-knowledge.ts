@@ -10,10 +10,11 @@ export interface PlatformMinimumKnowledgeEntry {
   currency: string;
   minDailyBudget: number;
   objective?: PlatformKnowledgeObjective;
-  source: 'platform_api' | 'research';
+  source: 'platform_api' | 'research' | 'platform_error';
   sourceRef?: string;
   quote?: string;
   asOf?: string;
+  observedAt?: string;
   ttlSeconds: number;
   workspaceId?: string;
 }

@@ -27,6 +27,15 @@ export interface AdsDomainAction {
   signal?: AbortSignal;
 }
 
+export interface LearnedConstraint {
+  platform: string;
+  field: string;
+  value: number;
+  currency: string;
+  source: 'platform_error';
+  observedAt: string;
+}
+
 export type AdsDomainResult =
   | {
       ok: true;
@@ -41,8 +50,9 @@ export type AdsDomainResult =
         }>;
         [key: string]: unknown;
       };
+      learnedConstraints?: LearnedConstraint[];
     }
-  | { ok: false; code: string; message: string };
+  | { ok: false; code: string; message: string; details?: { parsedMinimumDaily?: number; currency?: string; [key: string]: unknown }; learnedConstraints?: LearnedConstraint[] };
 
 /** Read-only contract check: would Ads apply these create args / this targeting exactly? */
 export interface AdsValidateQuery {

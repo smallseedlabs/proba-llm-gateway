@@ -717,6 +717,21 @@ export class DomainLimbExecutor implements LimbExecutor {
         ...(effectiveCaps.dailyCap ? { goalDailyCap: effectiveCaps.dailyCap } : {}),
         signal: ctx.signal,
       });
+      
+      // Persist learned constraints from platform_error to memory platform_knowledge
+      if (result.learnedConstraints && result.learnedConstraints.length > 0) {
+        const entries: PlatformMinimumKnowledgeEntry[] = result.learnedConstraints.map((lc) => ({
+          platform: lc.platform,
+          currency: lc.currency,
+          minDailyBudget: lc.value,
+          source: 'platform_error' as const,
+          observedAt: lc.observedAt,
+          ttlSeconds: 604_800, // 7 days for platform_error constraints
+          workspaceId: ctx.workspaceId,
+        }));
+        this.writePlatformMinimumsBestEffort(entries, ctx.signal);
+      }
+      
       if (result.ok) {
         const campaigns = Array.isArray(ctx.domainState.probaCampaigns)
           ? (ctx.domainState.probaCampaigns as string[])
@@ -751,8 +766,15 @@ export class DomainLimbExecutor implements LimbExecutor {
           ctx.domainState.createdCampaigns = createdList;
           ctx.domainState.createdCampaign = entry;
         }
+        return { ok: true, data: result.data, ...(result.learnedConstraints ? { learnedConstraints: result.learnedConstraints } : {}) };
       }
-      return result.ok ? { ok: true, data: result.data } : { ok: false, code: result.code, message: result.message };
+      return { 
+        ok: false, 
+        code: result.code, 
+        message: result.message,
+        ...(result.details ? { details: result.details } : {}),
+        ...(result.learnedConstraints ? { learnedConstraints: result.learnedConstraints } : {})
+      };
     }
     throw new ToolRefusedError(`no domain adapter for ${call.verb.name}`);
   }

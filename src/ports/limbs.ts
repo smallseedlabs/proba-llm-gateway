@@ -9,6 +9,7 @@
 import type { VerbDefinition } from '../types/limbs.js';
 import type { GoalSpendCaps } from '../limbs/plan-fit.js';
 import type { ApprovalDecision } from './approval.js';
+import type { LearnedConstraint } from './ads.js';
 
 export interface LimbCall {
   callId: string;
@@ -33,8 +34,8 @@ export interface LimbExecutionContext {
 }
 
 export type LimbResult =
-  | { ok: true; data: unknown }
-  | { ok: false; code: string; message: string };
+  | { ok: true; data: unknown; learnedConstraints?: LearnedConstraint[] }
+  | { ok: false; code: string; message: string; details?: Record<string, unknown>; learnedConstraints?: LearnedConstraint[] };
 
 export interface LimbExecutor {
   readonly name: string;
