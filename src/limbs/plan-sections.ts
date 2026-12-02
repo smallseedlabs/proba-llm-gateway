@@ -341,30 +341,32 @@ export function checkMinimums(
       const ans = ctx.platformAnswers[platform];
       if (!ans) return { ok: false, reason: `plan.minimums ${platform}: ask ads.platform_minimums for ${platform} before saying a minimum is unavailable` };
       if (ans.ok) return { ok: false, reason: `plan.minimums ${platform}: the platform did report minimums; use source platform_api` };
+      // Reject 'unavailable' for connected platforms whose API returned not_exposed_by_platform_api or provider_error
+      if (ans.code === 'not_exposed_by_platform_api' || ans.code === 'provider_error') {
+        return { ok: false, reason: `plan.minimums ${platform}: the platform is connected but ads.platform_minimums returned ${ans.code}; use source provisional_try_on_launch to keep this platform in the plan and verify the minimum at launch, not unavailable` };
+      }
       if (!ctx.searched) return { ok: false, reason: `plan.minimums ${platform}: the platform API gave none; search the web and read the platform's documentation (web.search, web.read) before saying it is unavailable` };
       if (confidence === 'high') return { ok: false, reason: `plan.minimums ${platform}: with no known minimum the plan confidence cannot be high` };
       if (!note) return { ok: false, reason: `plan.minimums ${platform}: say what you tried and why no minimum could be found (note)` };
       out.push({ platform, source: 'unavailable', note });
     } else if (e.source === 'provisional_try_on_launch') {
-      if (platform !== 'reddit') {
-        return { ok: false, reason: `plan.minimums ${platform}: provisional_try_on_launch is only supported for reddit` };
-      }
       const ans = ctx.platformAnswers[platform];
       if (!ans) {
-        return { ok: false, reason: 'plan.minimums reddit: call ads.platform_minimums for reddit before marking it provisional_try_on_launch' };
+        return { ok: false, reason: `plan.minimums ${platform}: call ads.platform_minimums for ${platform} before marking it provisional_try_on_launch` };
       }
       if (ans.ok) {
-        return { ok: false, reason: 'plan.minimums reddit: the platform did report minimums; use source platform_api' };
+        return { ok: false, reason: `plan.minimums ${platform}: the platform did report minimums; use source platform_api` };
       }
-      if (ans.code !== 'not_exposed_by_platform_api') {
-        return { ok: false, reason: 'plan.minimums reddit: provisional_try_on_launch requires ads.platform_minimums to return not_exposed_by_platform_api' };
+      // Accept provisional_try_on_launch when the API doesn't expose minimums or had a provider error
+      if (ans.code !== 'not_exposed_by_platform_api' && ans.code !== 'provider_error') {
+        return { ok: false, reason: `plan.minimums ${platform}: provisional_try_on_launch requires ads.platform_minimums to return not_exposed_by_platform_api or provider_error; it returned ${ans.code ?? 'no code'}` };
       }
       const cached = ctx.platformKnowledge?.[platform];
       if (cached && typeof cached.minDailyBudget === 'number' && Number.isFinite(cached.minDailyBudget)) {
-        return { ok: false, reason: 'plan.minimums reddit: platform_knowledge already has a cached floor; use that floor instead of provisional_try_on_launch' };
+        return { ok: false, reason: `plan.minimums ${platform}: platform_knowledge already has a cached floor; use that floor instead of provisional_try_on_launch` };
       }
       if (!note) {
-        return { ok: false, reason: 'plan.minimums reddit: explain why the minimum is provisional and will be verified on launch (note)' };
+        return { ok: false, reason: `plan.minimums ${platform}: explain why the minimum is provisional and will be verified on launch (note)` };
       }
       out.push({ platform, source: 'provisional_try_on_launch', note });
     } else {
