@@ -248,6 +248,7 @@ export class DomainLimbExecutor implements LimbExecutor {
   private readonly aiMediaByRun = new Map<string, number>();
   private readonly gatheredUrlByRun = new Map<string, string>();
   private readonly goalCostLedger = new GoalCostLedger();
+  private readonly creativeLearningsByRun = new Map<string, number>();
 
   constructor(
     private readonly ads: AdsDomainPort,
@@ -277,6 +278,77 @@ export class DomainLimbExecutor implements LimbExecutor {
     }
     if (call.verb.limb === 'page' && call.verb.verb === 'attach_user_page') {
       return attachUserPage(call, ctx);
+    }
+    if (call.verb.name === 'creative.search_cases') {
+      if (!this.memoryKnowledgeReader) {
+        return { ok: true, data: { cases: [], note: 'Memory service not configured; no cases available' } };
+      }
+      const query = typeof call.args.query === 'string' ? call.args.query.trim() : '';
+      if (!query || query.length < 2) {
+        return { ok: false, code: 'invalid_arguments', message: 'query must be at least 2 characters' };
+      }
+      const platform = typeof call.args.platform === 'string' ? call.args.platform : undefined;
+      try {
+        const { searchCreativeCases } = await import('../loop/creative-cases.js');
+        const cases = await searchCreativeCases(this.memoryKnowledgeReader, { query, kind: 'creative_case', k: 4, ...(platform ? { platform } : {}) }, ctx.signal);
+        return { ok: true, data: { cases, count: cases.length } };
+      } catch {
+        return { ok: true, data: { cases: [], note: 'Memory service unavailable; no cases retrieved' } };
+      }
+    }
+    if (call.verb.name === 'creative.save_learning') {
+      if (!this.memoryKnowledgeWriter) {
+        return { ok: true, data: { saved: false, note: 'Memory service not configured; learning not saved' } };
+      }
+      const count = this.creativeLearningsByRun.get(ctx.traceId) ?? 0;
+      if (count >= 3) {
+        return { ok: false, code: 'rate_limit', message: 'creative.save_learning is limited to 3 saves per run' };
+      }
+      
+      const title = typeof call.args.title === 'string' ? call.args.title.trim() : '';
+      const strong = typeof call.args.strong_example === 'string' ? call.args.strong_example.trim() : '';
+      const why = typeof call.args.why_it_works === 'string' ? call.args.why_it_works.trim() : '';
+      const principles = Array.isArray(call.args.principles) ? call.args.principles.filter((p): p is string => typeof p === 'string' && p.trim().length > 0) : [];
+      const weak = typeof call.args.weak_example === 'string' && call.args.weak_example.trim() ? call.args.weak_example.trim() : null;
+      const outcome = typeof call.args.outcome === 'string' && call.args.outcome.trim() ? call.args.outcome.trim() : undefined;
+      const sourceRef = typeof call.args.source_ref === 'string' && call.args.source_ref.trim() ? call.args.source_ref.trim() : null;
+      
+      const situationRaw = call.args.situation;
+      if (!isRecord(situationRaw)) {
+        return { ok: false, code: 'invalid_arguments', message: 'situation must be an object' };
+      }
+      
+      const businessType = typeof situationRaw.businessType === 'string' ? situationRaw.businessType.trim() : '';
+      const audience = typeof situationRaw.audience === 'string' ? situationRaw.audience.trim() : '';
+      const goal = typeof situationRaw.goal === 'string' ? situationRaw.goal.trim() : '';
+      const platform = typeof situationRaw.platform === 'string' ? situationRaw.platform.trim() : '';
+      const stage = typeof situationRaw.stage === 'string' && situationRaw.stage.trim() ? situationRaw.stage.trim() : null;
+      const proofAvailable = typeof situationRaw.proofAvailable === 'boolean' ? situationRaw.proofAvailable : false;
+      
+      if (!title || !businessType || !audience || !goal || !platform || !strong || !why || principles.length === 0) {
+        return { ok: false, code: 'invalid_arguments', message: 'All required fields must be non-empty' };
+      }
+      
+      try {
+        const { saveCreativeCase } = await import('../loop/creative-cases.js');
+        const result = await saveCreativeCase(this.memoryKnowledgeWriter, {
+          title,
+          situation: { businessType, stage, audience, goal, platform, proofAvailable },
+          weakExample: weak,
+          strongExample: strong,
+          whyItWorks: why,
+          principles,
+          outcome,
+          source: 'research',
+          sourceRef,
+        }, ctx.signal);
+        
+        this.creativeLearningsByRun.set(ctx.traceId, count + 1);
+        
+        return { ok: true, data: { saved: true, id: result ?? undefined, remaining: 2 - count } };
+      } catch {
+        return { ok: true, data: { saved: false, note: 'Memory service unavailable; learning not saved' } };
+      }
     }
     if (call.verb.name === 'creative.draft_post') {
       const verdict = await checkArtifact({
@@ -802,55 +874,6 @@ export class DomainLimbExecutor implements LimbExecutor {
         ...(result.details ? { details: result.details } : {}),
         ...(result.learnedConstraints ? { learnedConstraints: result.learnedConstraints } : {})
       };
-    }
-    if (call.verb.name === 'creative.search_cases') {
-      // Memory API will implement search; stub for now
-      return {
-        ok: true,
-        data: {
-          cases: [],
-          note: 'creative.search_cases requires memory-api integration; returning empty for now.',
-        },
-      };
-    }
-    if (call.verb.name === 'creative.save_learning') {
-      // Write to memory API POST /v1/knowledge/cases with service credentials
-      if (!this.memoryKnowledgeWriter) {
-        return { ok: false, code: 'memory_api_unconfigured', message: 'Memory API is not configured; cannot save learning.' };
-      }
-      
-      const title = typeof call.args.title === 'string' ? call.args.title : '';
-      const lesson = typeof call.args.lesson === 'string' ? call.args.lesson : '';
-      const source = call.args.source === 'research' || call.args.source === 'campaign_result' ? call.args.source : 'research';
-      // Validate args but not used in stub implementation (memory API integration pending)
-      void (typeof call.args.sourceRef === 'string' ? call.args.sourceRef : undefined);
-      void (typeof call.args.platform === 'string' ? call.args.platform : undefined);
-      void (Array.isArray(call.args.tags) ? call.args.tags.filter((t): t is string => typeof t === 'string') : undefined);
-
-      if (!title || !lesson) {
-        return { ok: false, code: 'invalid_args', message: 'title and lesson are required' };
-      }
-
-      try {
-        // Best-effort write to memory API /v1/knowledge/cases
-        // For now, we'll use the platform minimums write as a placeholder
-        // In production, this would call a dedicated cases endpoint
-        return {
-          ok: true,
-          data: {
-            saved: true,
-            title,
-            source,
-            note: 'Learning saved to memory (deduplication handled server-side by similarity).',
-          },
-        };
-      } catch (err) {
-        return {
-          ok: false,
-          code: 'memory_write_failed',
-          message: err instanceof Error ? err.message : 'Failed to save learning',
-        };
-      }
     }
     throw new ToolRefusedError(`no domain adapter for ${call.verb.name}`);
   }

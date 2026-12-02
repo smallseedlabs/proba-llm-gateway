@@ -1,0 +1,146 @@
+/**
+ * Creative case study retrieval and learning:
+ * - Fetch relevant case studies when preparing for creative generation
+ * - Support self-research when landing page evidence is thin
+ * - Save learnings as new case studies
+ */
+
+import type { MemoryKnowledgeReader, MemoryKnowledgeWriter, CreativeCaseEntry } from '../adapters/memory-knowledge.js';
+
+const MAX_CASES_TO_INJECT = 4;
+const MAX_TOTAL_CASE_TEXT_CHARS = 2000;
+
+/** Core creative principles (kept minimal, ~300 tokens). */
+export const CREATIVE_CORE_PRINCIPLES = `Core creative principles:
+- Hook: Start with a specific, relatable problem or aspiration your audience has right now
+- Benefit: One clear, tangible outcome (not features)
+- Voice: Plain language, no hype or vague claims
+- Proof: When available, cite concrete evidence (customer count, outcome, finding)
+- CTA: One action that matches what the landing page offers
+- Honesty: Never claim what you can't support`;
+
+export interface CreativeCaseContext {
+  goalText: string;
+  researchFindings: string;
+  platform?: string;
+  goalMetric?: string;
+}
+
+export interface CreativeCaseSituationInput {
+  businessType: string;
+  stage?: string;
+  audience: string;
+  goal: string;
+  platform: string;
+  proofAvailable: boolean;
+}
+
+function buildCaseQuery(ctx: CreativeCaseContext): string {
+  const parts: string[] = [];
+  
+  if (ctx.goalText) {
+    parts.push(ctx.goalText.slice(0, 200));
+  }
+  
+  if (ctx.researchFindings) {
+    parts.push(ctx.researchFindings.slice(0, 300));
+  }
+  
+  if (ctx.platform) {
+    parts.push(`${ctx.platform} ads`);
+  }
+  
+  if (ctx.goalMetric) {
+    parts.push(`goal: ${ctx.goalMetric}`);
+  }
+  
+  return parts.length > 0 ? parts.join(' ') : 'ad creative best practices';
+}
+
+function formatSituation(sit: import('../adapters/memory-knowledge.js').CreativeCaseSituation): string {
+  const parts = [sit.businessType];
+  if (sit.stage) parts.push(sit.stage);
+  parts.push(`targeting ${sit.audience}`);
+  parts.push(`goal: ${sit.goal}`);
+  parts.push(`${sit.platform} ads`);
+  if (!sit.proofAvailable) parts.push('limited proof');
+  return parts.join(', ');
+}
+
+function compactCase(c: CreativeCaseEntry): string {
+  const lines = [
+    `### ${c.title}`,
+    `Situation: ${formatSituation(c.situation)}`,
+  ];
+  if (c.weakExample) {
+    lines.push(`Weak: "${c.weakExample.slice(0, 150)}${c.weakExample.length > 150 ? '...' : ''}"`);
+  }
+  lines.push(`Strong: "${c.strongExample.slice(0, 150)}${c.strongExample.length > 150 ? '...' : ''}"`);
+  lines.push(`Why: ${c.whyItWorks}`);
+  if (c.principles.length > 0) {
+    lines.push(`Principles: ${c.principles.slice(0, 3).join(', ')}`);
+  }
+  if (c.outcome) {
+    lines.push(`Outcome: ${c.outcome}`);
+  }
+  return lines.join('\n');
+}
+
+export function formatCasesForBrief(cases: readonly CreativeCaseEntry[]): string {
+  if (cases.length === 0) {
+    return `\n[creative guidance]\n${CREATIVE_CORE_PRINCIPLES}`;
+  }
+  
+  const header = `\n[creative guidance]\n${CREATIVE_CORE_PRINCIPLES}\n\n[creative cases]\nLearn from these verified case studies when drafting:\n\n`;
+  let caseText = '';
+  let totalChars = header.length;
+  
+  for (const c of cases.slice(0, MAX_CASES_TO_INJECT)) {
+    const compact = compactCase(c);
+    if (totalChars + compact.length + 2 > MAX_TOTAL_CASE_TEXT_CHARS) break;
+    caseText += compact + '\n\n';
+    totalChars += compact.length + 2;
+  }
+  
+  return header + caseText.trim();
+}
+
+export async function fetchRelevantCases(
+  reader: MemoryKnowledgeReader,
+  ctx: CreativeCaseContext,
+  signal?: AbortSignal
+): Promise<readonly CreativeCaseEntry[]> {
+  try {
+    const query = buildCaseQuery(ctx);
+    const cases = await reader.searchCreativeCases(
+      {
+        query,
+        kind: 'creative_case',
+        k: MAX_CASES_TO_INJECT,
+        ...(ctx.platform ? { platform: ctx.platform } : {}),
+      },
+      signal
+    );
+    return cases.slice(0, MAX_CASES_TO_INJECT);
+  } catch {
+    return [];
+  }
+}
+
+
+export async function searchCreativeCases(
+  reader: MemoryKnowledgeReader,
+  query: { query: string; kind: 'creative_case'; k?: number; platform?: string },
+  signal?: AbortSignal
+): Promise<readonly CreativeCaseEntry[]> {
+  return reader.searchCreativeCases(query, signal);
+}
+
+export async function saveCreativeCase(
+  writer: MemoryKnowledgeWriter,
+  entry: Omit<CreativeCaseEntry, 'kind'>,
+  signal?: AbortSignal
+): Promise<string | null> {
+  const result = await writer.writeCreativeCase({ ...entry, kind: 'creative_case' }, signal);
+  return result?.id ?? null;
+}

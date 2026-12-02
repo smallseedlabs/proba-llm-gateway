@@ -29,12 +29,47 @@ export interface CachedPlatformKnowledge {
   observedAt?: string;
 }
 
+export interface CreativeCaseSituation {
+  businessType: string;
+  stage: string | null;
+  audience: string;
+  goal: string;
+  platform: string;
+  proofAvailable: boolean;
+}
+
+export interface CreativeCaseEntry {
+  id?: string;
+  kind: 'creative_case';
+  title: string;
+  situation: CreativeCaseSituation;
+  weakExample: string | null;
+  strongExample: string;
+  whyItWorks: string;
+  principles: readonly string[];
+  outcome?: string;
+  source: 'seed' | 'research' | 'campaign_result';
+  sourceRef: string | null;
+  score?: number;
+  createdAt?: string;
+  updatedAt?: string;
+}
+
+export interface CreativeCaseSearchQuery {
+  query: string;
+  kind: 'creative_case';
+  k?: number;
+  platform?: string;
+}
+
 export interface MemoryKnowledgeReader {
   readPlatformMinimums(workspaceId: string, platforms: readonly string[], signal?: AbortSignal): Promise<readonly CachedPlatformKnowledge[]>;
+  searchCreativeCases(query: CreativeCaseSearchQuery, signal?: AbortSignal): Promise<readonly CreativeCaseEntry[]>;
 }
 
 export interface MemoryKnowledgeWriter {
   writePlatformMinimums(entries: readonly PlatformMinimumKnowledgeEntry[], signal?: AbortSignal): Promise<void>;
+  writeCreativeCase(entry: CreativeCaseEntry, signal?: AbortSignal): Promise<{ id: string } | null>;
 }
 
 export interface HttpMemoryKnowledgeWriterOptions {
@@ -42,6 +77,13 @@ export interface HttpMemoryKnowledgeWriterOptions {
   token?: string;
   timeoutMs?: number;
   fetchImpl?: typeof fetch;
+}
+
+const MAX_CASE_TEXT_TOKENS = 300;
+
+function truncateCaseText(text: string, maxChars: number = MAX_CASE_TEXT_TOKENS * 4): string {
+  if (text.length <= maxChars) return text;
+  return text.slice(0, maxChars) + '...';
 }
 
 export class HttpMemoryKnowledgeClient implements MemoryKnowledgeReader, MemoryKnowledgeWriter {
@@ -142,6 +184,152 @@ export class HttpMemoryKnowledgeClient implements MemoryKnowledgeReader, MemoryK
         }
       })
     );
+  }
+
+  async searchCreativeCases(query: CreativeCaseSearchQuery, signal?: AbortSignal): Promise<readonly CreativeCaseEntry[]> {
+    if (!this.baseUrl) return [];
+
+    try {
+      const url = `${this.baseUrl}/v1/knowledge/cases/search`;
+      const headers: Record<string, string> = { 
+        'Content-Type': 'application/json',
+        'Accept': 'application/json' 
+      };
+      if (this.token) {
+        headers.Authorization = `Bearer ${this.token}`;
+      }
+
+      const timeoutSignal = AbortSignal.timeout(this.timeoutMs);
+      const reqSignal = signal ? AbortSignal.any([signal, timeoutSignal]) : timeoutSignal;
+
+      const body: Record<string, unknown> = { 
+        query: query.query, 
+        kind: query.kind 
+      };
+      if (query.k !== undefined) body.k = query.k;
+      if (query.platform !== undefined) body.platform = query.platform;
+
+      const res = await this.fetchImpl(url, {
+        method: 'POST',
+        headers,
+        body: JSON.stringify(body),
+        signal: reqSignal,
+      });
+
+      if (!res.ok) return [];
+
+      const data = await res.json() as { cases?: unknown[] };
+      if (!data || !Array.isArray(data.cases)) return [];
+
+      const results: CreativeCaseEntry[] = [];
+      for (const item of data.cases) {
+        if (item && typeof item === 'object' && item !== null) {
+          const wrapper = item as Record<string, unknown>;
+          const c = wrapper.case;
+          if (!c || typeof c !== 'object' || c === null) continue;
+          
+          const e = c as Record<string, unknown>;
+          const sit = e.situation;
+          
+          if (
+            typeof e.title === 'string' &&
+            typeof e.strongExample === 'string' &&
+            typeof e.whyItWorks === 'string' &&
+            Array.isArray(e.principles) &&
+            sit && typeof sit === 'object' && sit !== null &&
+            (e.source === 'seed' || e.source === 'research' || e.source === 'campaign_result')
+          ) {
+            const situation = sit as Record<string, unknown>;
+            if (
+              typeof situation.businessType === 'string' &&
+              typeof situation.audience === 'string' &&
+              typeof situation.goal === 'string' &&
+              typeof situation.platform === 'string' &&
+              typeof situation.proofAvailable === 'boolean'
+            ) {
+              results.push({
+                id: typeof e.id === 'string' ? e.id : undefined,
+                kind: 'creative_case',
+                title: e.title,
+                situation: {
+                  businessType: situation.businessType,
+                  stage: typeof situation.stage === 'string' ? situation.stage : null,
+                  audience: situation.audience,
+                  goal: situation.goal,
+                  platform: situation.platform,
+                  proofAvailable: situation.proofAvailable,
+                },
+                weakExample: typeof e.weakExample === 'string' ? truncateCaseText(e.weakExample) : null,
+                strongExample: truncateCaseText(e.strongExample),
+                whyItWorks: truncateCaseText(e.whyItWorks),
+                principles: e.principles.filter((p): p is string => typeof p === 'string'),
+                outcome: typeof e.outcome === 'string' ? truncateCaseText(e.outcome) : undefined,
+                source: e.source as 'seed' | 'research' | 'campaign_result',
+                sourceRef: typeof e.sourceRef === 'string' ? e.sourceRef : null,
+                score: typeof wrapper.score === 'number' ? wrapper.score : undefined,
+                createdAt: typeof e.createdAt === 'string' ? e.createdAt : undefined,
+                updatedAt: typeof e.updatedAt === 'string' ? e.updatedAt : undefined,
+              });
+            }
+          }
+        }
+      }
+      return results;
+    } catch {
+      return [];
+    }
+  }
+
+  async writeCreativeCase(entry: CreativeCaseEntry, signal?: AbortSignal): Promise<{ id: string } | null> {
+    if (!this.baseUrl) return null;
+
+    try {
+      const url = `${this.baseUrl}/v1/knowledge/cases`;
+      const headers: Record<string, string> = { 
+        'Content-Type': 'application/json',
+        'Accept': 'application/json'
+      };
+      if (this.token) {
+        headers.Authorization = `Bearer ${this.token}`;
+      }
+
+      const timeoutSignal = AbortSignal.timeout(this.timeoutMs);
+      const reqSignal = signal ? AbortSignal.any([signal, timeoutSignal]) : timeoutSignal;
+
+      const body: Record<string, unknown> = {
+        kind: entry.kind,
+        title: entry.title,
+        situation: entry.situation,
+        strongExample: entry.strongExample,
+        whyItWorks: entry.whyItWorks,
+        principles: entry.principles.slice(0, 20),
+        source: entry.source,
+      };
+      
+      if (entry.weakExample !== null && entry.weakExample !== undefined) {
+        body.weakExample = entry.weakExample;
+      }
+      if (entry.outcome !== undefined) {
+        body.outcome = entry.outcome;
+      }
+      if (entry.sourceRef !== null && entry.sourceRef !== undefined) {
+        body.sourceRef = entry.sourceRef;
+      }
+
+      const res = await this.fetchImpl(url, {
+        method: 'POST',
+        headers,
+        body: JSON.stringify(body),
+        signal: reqSignal,
+      });
+
+      if (!res.ok) return null;
+
+      const data = await res.json() as { id?: string };
+      return data && typeof data.id === 'string' ? { id: data.id } : null;
+    } catch {
+      return null;
+    }
   }
 }
 

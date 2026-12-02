@@ -3,6 +3,7 @@ import { DEFAULT_PLAN_RULES, type MinimumsContext } from '../limbs/plan-sections
 import { hasSpendCaps, mergeSpendCaps, spendCapsBriefText } from '../limbs/plan-fit.js';
 import { calculateRebalanceUpdates, type ApprovedLaunchContext, type CreatedCampaign, type RebalanceContext } from '../limbs/rebalance.js';
 import { randomUUID } from 'node:crypto';
+import { fetchRelevantCases, formatCasesForBrief, type CreativeCaseContext } from './creative-cases.js';
 import {
   AmbiguousOutcomeError,
   ApprovalRequiredError,
@@ -76,6 +77,7 @@ export interface LoopBodyDeps {
   analyticsStore: AnalyticsDecisionStore;
   actionPolicyStore: ActionPolicyStore;
   actionOutcomeStore: ActionOutcomeStore;
+  knowledge?: import('../adapters/memory-knowledge.js').MemoryKnowledgeReader & import('../adapters/memory-knowledge.js').MemoryKnowledgeWriter;
   persist: (record: RunRecord) => Promise<void>;
   relay: (record: RunRecord) => Promise<void>;
   autonomousCircuitBreaker?: AutonomousCircuitBreaker;
@@ -279,11 +281,50 @@ export async function runBoundedLoop(
         : autonomousStep
           ? limbFilter(name) && AUTONOMOUS_ALLOWED_VERBS.has(name)
           : limbFilter(name) && !isReviewVerb(name)) && verbMode(guardrails, name) !== 'deny';
+    let creativeCasesText: string | undefined;
+    if (deps.knowledge && !brainReview && !autonomousStep && request.userSuppliedInput?.landingPageUrl) {
+      try {
+        const landingUrl = readUserSuppliedLanding(request.userSuppliedInput);
+        const research = landingUrl ? await lookupCurrentArtifact(deps.researchStore, {
+          workspaceId: request.workspaceId,
+          userId: request.userId,
+          goalId: request.goalId ?? '',
+          threadId: request.threadId ?? '',
+        }, landingUrl) : undefined;
+        
+        const rawConnected = (request.userSuppliedInput as { connectedPlatforms?: unknown } | undefined)?.connectedPlatforms;
+        const connected = Array.isArray(rawConnected)
+          ? rawConnected.filter((p): p is string => typeof p === 'string' && p.trim().length > 0)
+          : [];
+        
+        const goalText = typeof request.command.payload === 'object' && request.command.payload !== null && 'text' in request.command.payload
+          ? String((request.command.payload as { text: unknown }).text)
+          : '';
+        
+        const researchFindings = research?.status === 'accepted'
+          ? research.findings.slice(0, 3).map(f => f.text).join('; ')
+          : '';
+        
+        const caseContext: CreativeCaseContext = {
+          goalText,
+          researchFindings,
+          platform: connected.length === 1 ? connected[0] : undefined,
+          goalMetric: request.stepType === 'plan_goal' ? 'traffic' : undefined,
+        };
+        
+        const cases = await fetchRelevantCases(deps.knowledge, caseContext, cancellation.signal);
+        creativeCasesText = formatCasesForBrief(cases);
+      } catch {
+        // Best-effort: creative cases are supplemental; planning continues without them when unavailable
+      }
+    }
+
     const brief: RunBriefFacts = {
       offeredTools: offeredTools(toolFilter).map((t) => t.name),
       deniedByGuardrails: Object.entries(guardrails.verbs).filter(([, mode]) => mode === 'deny').map(([name]) => name),
       ...(reviewFacts ? { review: brainReviewBrief(request, reviewFacts) } : {}),
       planFit: spendCapsBriefText(mergeSpendCaps(deps.config.ads?.goalCaps ?? {}, request.goalSpendCaps), request.userSuppliedInput?.conversionTracking?.verified === true),
+      ...(creativeCasesText ? { creativeCases: creativeCasesText } : {}),
     };
     record.messages =
       record.messages.length === 0 ? initialMessages(packet, request, brief) : refreshSystem(record.messages, packet, request, brief);
