@@ -19,6 +19,20 @@ export interface PlatformMinimumKnowledgeEntry {
   workspaceId?: string;
 }
 
+export interface CachedPlatformKnowledge {
+  platform: string;
+  currency: string;
+  minDailyBudget: number;
+  objective?: PlatformKnowledgeObjective;
+  source: 'platform_api' | 'research' | 'platform_error';
+  asOf?: string;
+  observedAt?: string;
+}
+
+export interface MemoryKnowledgeReader {
+  readPlatformMinimums(workspaceId: string, platforms: readonly string[], signal?: AbortSignal): Promise<readonly CachedPlatformKnowledge[]>;
+}
+
 export interface MemoryKnowledgeWriter {
   writePlatformMinimums(entries: readonly PlatformMinimumKnowledgeEntry[], signal?: AbortSignal): Promise<void>;
 }
@@ -30,7 +44,7 @@ export interface HttpMemoryKnowledgeWriterOptions {
   fetchImpl?: typeof fetch;
 }
 
-export class HttpMemoryKnowledgeWriter implements MemoryKnowledgeWriter {
+export class HttpMemoryKnowledgeClient implements MemoryKnowledgeReader, MemoryKnowledgeWriter {
   private readonly baseUrl: string;
   private readonly token: string;
   private readonly timeoutMs: number;
@@ -43,6 +57,43 @@ export class HttpMemoryKnowledgeWriter implements MemoryKnowledgeWriter {
     this.token = (opts.token ?? '').trim();
     this.timeoutMs = opts.timeoutMs ?? 5_000;
     this.fetchImpl = opts.fetchImpl ?? fetch;
+  }
+
+  async readPlatformMinimums(workspaceId: string, platforms: readonly string[], signal?: AbortSignal): Promise<readonly CachedPlatformKnowledge[]> {
+    if (!this.baseUrl || platforms.length === 0) return [];
+    
+    const results: CachedPlatformKnowledge[] = [];
+    
+    await Promise.allSettled(
+      platforms.map(async (platform) => {
+        try {
+          const url = `${this.baseUrl}/v1/knowledge/platforms/${encodeURIComponent(workspaceId)}/${encodeURIComponent(platform)}`;
+          const headers: Record<string, string> = { 'Accept': 'application/json' };
+          if (this.token) {
+            headers.Authorization = `Bearer ${this.token}`;
+          }
+          
+          const timeoutSignal = AbortSignal.timeout(this.timeoutMs);
+          const reqSignal = signal ? AbortSignal.any([signal, timeoutSignal]) : timeoutSignal;
+          const res = await this.fetchImpl(url, {
+            method: 'GET',
+            headers,
+            signal: reqSignal,
+          });
+          
+          if (res.ok) {
+            const data = await res.json() as CachedPlatformKnowledge;
+            if (data && typeof data.platform === 'string' && typeof data.minDailyBudget === 'number') {
+              results.push(data);
+            }
+          }
+        } catch {
+          // Best-effort: skip platforms that fail to load
+        }
+      })
+    );
+    
+    return results;
   }
 
   async writePlatformMinimums(entries: readonly PlatformMinimumKnowledgeEntry[], signal?: AbortSignal): Promise<void> {
@@ -72,3 +123,6 @@ export class HttpMemoryKnowledgeWriter implements MemoryKnowledgeWriter {
     );
   }
 }
+
+// Legacy export for backward compatibility
+export class HttpMemoryKnowledgeWriter extends HttpMemoryKnowledgeClient {}

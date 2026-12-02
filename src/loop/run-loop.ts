@@ -1,6 +1,7 @@
 import { compactMessagesForLlm, contextItemRefs } from './messages.js';
 import { DEFAULT_PLAN_RULES, type MinimumsContext } from '../limbs/plan-sections.js';
 import { hasSpendCaps, mergeSpendCaps, spendCapsBriefText } from '../limbs/plan-fit.js';
+import { calculateRebalanceUpdates, type ApprovedLaunchContext, type CreatedCampaign, type RebalanceContext } from '../limbs/rebalance.js';
 import { randomUUID } from 'node:crypto';
 import {
   AmbiguousOutcomeError,
@@ -570,6 +571,7 @@ async function dispatchTools(
               ...(exampleRefs ? { exampleIds: exampleRefs } : {}),
               minimumsContext: {
                 platformAnswers: (record.domainState.platformMinimums ?? {}) as MinimumsContext['platformAnswers'],
+                platformKnowledge: (record.domainState.cachedPlatformKnowledge ?? {}) as MinimumsContext['platformKnowledge'],
                 readPages: (record.domainState.readPages ?? {}) as MinimumsContext['readPages'],
                 fxRates: (record.domainState.fxRates ?? {}) as NonNullable<MinimumsContext['fxRates']>,
                 ...(request.goalSpendCaps?.currency ? { currency: request.goalSpendCaps.currency } : {}),
@@ -945,6 +947,150 @@ async function dispatchTools(
         if (artifact && artifact.status === 'awaiting_acceptance') {
           await pauseForResearchAcceptance(deps, record, request, artifact, toolCalls.slice(i + 1));
           throw new ApprovalRequiredError();
+        }
+      }
+      
+      // Auto-rebalance after failed create_campaign in approved launch
+      if (decision.verb.name === 'ads.create_campaign' && !result.ok) {
+        const oneClickActive = Boolean(
+          (request.command.payload as { oneClick?: unknown } | undefined)?.oneClick || record.domainState.oneClick
+        );
+        const handleApprovalMode = request.stepType === 'handle_approval';
+        
+        if (oneClickActive || handleApprovalMode) {
+          const createdCampaigns = (Array.isArray(record.domainState.createdCampaigns)
+            ? record.domainState.createdCampaigns
+            : []) as CreatedCampaign[];
+          
+          const failedPlatform = typeof decision.args.platform === 'string' ? decision.args.platform : 'reddit';
+          const failedDailyBudget = typeof decision.args.dailyBudget === 'number' ? decision.args.dailyBudget : undefined;
+          const failedLifetimeBudget = typeof decision.args.lifetimeBudget === 'number' ? decision.args.lifetimeBudget : undefined;
+          
+          if (failedDailyBudget && createdCampaigns.length > 0) {
+            const rebalanceCtx: RebalanceContext = {
+              failedPlatform,
+              failedDailyBudget,
+              failedLifetimeBudget,
+              failureReason: result.message,
+              failureCode: result.code,
+              successfulCampaigns: createdCampaigns,
+              approvedContext: record.domainState.approvedLaunchContext as ApprovedLaunchContext | undefined,
+            };
+            
+            const rebalanceResult = calculateRebalanceUpdates(rebalanceCtx);
+            
+            if (rebalanceResult.eligible && rebalanceResult.updates) {
+              for (const update of rebalanceResult.updates) {
+                try {
+                  const updateArgs: Record<string, unknown> = {
+                    probaCampaignId: update.probaCampaignId,
+                    dailyBudget: update.newDailyBudget,
+                  };
+                  if (update.newLifetimeBudget !== undefined) {
+                    updateArgs.lifetimeBudget = update.newLifetimeBudget;
+                  }
+                  
+                  const updateResult = await deps.tools.execute(
+                    { 
+                      callId: `${call.id}-rebalance-${update.platform}`,
+                      verb: verbByName('ads.update_campaign')!,
+                      args: updateArgs,
+                      idempotencyKey: randomUUID(),
+                    },
+                    {
+                      workspaceId: request.workspaceId,
+                      userId: request.userId,
+                      goalId: request.goalId,
+                      threadId: request.threadId,
+                      traceId: request.traceId,
+                      signal: cancellation.signal,
+                      approval: { status: 'granted', resume: approval.resume },
+                      domainState: record.domainState,
+                      ...(request.goalSpendCaps ? { goalSpendCaps: request.goalSpendCaps } : {}),
+                    }
+                  );
+                  
+                  record.events.push(
+                    gatewayAuditEvent(request, {
+                      action: updateResult.ok ? 'tool.executed' : 'tool.failed',
+                      outcome: updateResult.ok ? 'success' : 'failure',
+                      occurredAt: deps.clock.isoNow(),
+                      errorCode: updateResult.ok ? undefined : updateResult.code,
+                      errorMessage: updateResult.ok ? undefined : updateResult.message,
+                      details: {
+                        verb: 'ads.update_campaign',
+                        rebalance: true,
+                        fromPlatform: failedPlatform,
+                        toPlatform: update.platform,
+                        newDailyBudget: update.newDailyBudget,
+                        newLifetimeBudget: update.newLifetimeBudget,
+                      },
+                    })
+                  );
+                  
+                  if (updateResult.ok) {
+                    // Update the createdCampaigns record with new budgets
+                    const campaignIndex = createdCampaigns.findIndex(c => c.probaCampaignId === update.probaCampaignId);
+                    if (campaignIndex >= 0) {
+                      createdCampaigns[campaignIndex] = {
+                        ...createdCampaigns[campaignIndex],
+                        dailyBudget: update.newDailyBudget,
+                        lifetimeBudget: update.newLifetimeBudget,
+                      };
+                    }
+                  }
+                } catch (err) {
+                  // Log rebalance failure but don't throw - the original failure already failed
+                  record.events.push(
+                    gatewayAuditEvent(request, {
+                      action: 'tool.failed',
+                      outcome: 'failure',
+                      occurredAt: deps.clock.isoNow(),
+                      errorMessage: err instanceof Error ? err.message : 'rebalance update failed',
+                      details: {
+                        verb: 'ads.update_campaign',
+                        rebalance: true,
+                        fromPlatform: failedPlatform,
+                        toPlatform: update.platform,
+                      },
+                    })
+                  );
+                }
+              }
+              
+              // Add user-facing message about rebalance
+              record.messages.push({
+                role: 'assistant',
+                content: rebalanceResult.auditMessage ?? 
+                  `${failedPlatform} campaign creation failed after retries. Automatically rebalanced ${failedDailyBudget}/day to successful platforms within approved bounds.`,
+              });
+              
+              await deps.persist(record);
+            }
+          }
+        }
+      }
+      
+      // Store approved launch context when oneClick is active and creating first campaign
+      if (decision.verb.name === 'ads.create_campaign' && result.ok) {
+        const oneClickActive = Boolean(
+          (request.command.payload as { oneClick?: unknown } | undefined)?.oneClick || record.domainState.oneClick
+        );
+        
+        if (oneClickActive && !record.domainState.approvedLaunchContext) {
+          const effectiveCaps = mergeSpendCaps(deps.config.ads?.goalCaps ?? {}, request.goalSpendCaps);
+          const schedule = decision.args.schedule as { endTime?: string } | undefined;
+          const endTime = schedule?.endTime;
+          
+          if (effectiveCaps.lifetimeCap && endTime) {
+            const approvedContext: ApprovedLaunchContext = {
+              lifetimeTotalApproved: effectiveCaps.lifetimeCap,
+              endDateApproved: endTime,
+              cellsApproved: [],
+              currency: typeof decision.args.currency === 'string' ? decision.args.currency : 'USD',
+            };
+            record.domainState.approvedLaunchContext = approvedContext;
+          }
         }
       }
     } catch (err) {

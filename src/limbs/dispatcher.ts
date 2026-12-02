@@ -6,6 +6,7 @@
 
 import { ToolRefusedError } from '../errors.js';
 import type {
+  MemoryKnowledgeReader,
   MemoryKnowledgeWriter,
   PlatformKnowledgeObjective,
   PlatformMinimumKnowledgeEntry,
@@ -252,7 +253,8 @@ export class DomainLimbExecutor implements LimbExecutor {
     private readonly ads: AdsDomainPort,
     private readonly research?: ResearchRuntime,
     private readonly spendCaps: GoalSpendCaps = {},
-    private readonly memoryKnowledgeWriter?: MemoryKnowledgeWriter
+    private readonly memoryKnowledgeWriter?: MemoryKnowledgeWriter,
+    private readonly memoryKnowledgeReader?: MemoryKnowledgeReader
   ) {}
 
   private writePlatformMinimumsBestEffort(
@@ -381,6 +383,29 @@ export class DomainLimbExecutor implements LimbExecutor {
       if (known[platform] !== undefined) {
         return { ok: true, data: known[platform] };
       }
+      
+      // Load cached platform knowledge from memory API if available and not stale
+      if (this.memoryKnowledgeReader && !ctx.domainState.cachedPlatformKnowledge) {
+        try {
+          const cached = await this.memoryKnowledgeReader.readPlatformMinimums(ctx.workspaceId, [platform], ctx.signal);
+          const knowledgeMap: Record<string, { minDailyBudget: number; currency: string }> = {};
+          for (const entry of cached) {
+            // Check staleness: platform_error entries have 7-day TTL, platform_api 1 day
+            const observedAt = entry.observedAt ?? entry.asOf;
+            const ttl = entry.source === 'platform_error' ? 604_800_000 : 86_400_000; // ms
+            const isStale = observedAt ? Date.now() - Date.parse(observedAt) > ttl : true;
+            if (!isStale) {
+              knowledgeMap[entry.platform] = { minDailyBudget: entry.minDailyBudget, currency: entry.currency };
+            }
+          }
+          if (Object.keys(knowledgeMap).length > 0) {
+            ctx.domainState.cachedPlatformKnowledge = knowledgeMap;
+          }
+        } catch {
+          // Best-effort: continue without cached knowledge if memory API fails
+        }
+      }
+      
       const out = this.ads.platformMinimums
         ? await this.ads.platformMinimums({ workspaceId: ctx.workspaceId, userId: ctx.userId, ...(ctx.goalId ? { goalId: ctx.goalId } : {}), traceId: ctx.traceId, platform, signal: ctx.signal })
         : ({ ok: false, platform, code: 'ads_unsupported', message: 'The Ads domain cannot report platform minimums' } as const);
