@@ -130,8 +130,16 @@ export interface ContextClientConfig {
 export interface MemoryApiConfig {
   /** Base URL for memory-api (MEMORY_API_URL). Empty means knowledge write-back is disabled. */
   baseUrl: string;
-  /** Optional service auth token (MEMORY_API_TOKEN or MEMORY_API_TOKEN_FILE). */
+  /** Optional static token (MEMORY_API_TOKEN or MEMORY_API_TOKEN_FILE), non-production only. */
   token: string;
+  /**
+   * PKCS#8 PEM used to mint EdDSA service tokens for proba-memory
+   * (iss=proba-context, aud=proba-memory, sub=context-reader, TTL <=120s).
+   * Required in production. File path from MEMORY_API_SERVICE_PRIVATE_KEY_FILE.
+   */
+  serviceKeyFile: string;
+  /** Key ID for the service token (MEMORY_API_SERVICE_KEY_ID). Required when serviceKeyFile is set. */
+  serviceKeyId: string;
   timeoutMs: number;
 }
 

@@ -122,6 +122,9 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): GatewayService
   const llmBaseUrl = (env.LLM_BASE_URL ?? '').trim();
   const contextBaseUrl = (env.CONTEXT_BRIDGE_URL ?? '').trim();
 
+  const memoryServiceKeyFile = (env.MEMORY_API_SERVICE_PRIVATE_KEY_FILE ?? '').trim();
+  const memoryServiceKeyId = (env.MEMORY_API_SERVICE_KEY_ID ?? '').trim();
+
   if (nodeEnv === 'production') {
     if (!hubPublicKeyFile) throw new ConfigError('HUB_SERVICE_PUBLIC_KEY_FILE is required when NODE_ENV=production');
     if (!hubAssertionPublicKeyFile) throw new ConfigError('HUB_ASSERTION_PUBLIC_KEY_FILE is required when NODE_ENV=production');
@@ -130,6 +133,23 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): GatewayService
     if (!llmBaseUrl) throw new ConfigError('LLM_BASE_URL is required when NODE_ENV=production');
     if (!contextBaseUrl) throw new ConfigError('CONTEXT_BRIDGE_URL is required when NODE_ENV=production');
     if (auditKind === 'redis' && !redisUrl) throw new ConfigError('REDIS_URL or REDIS_URL_FILE is required when AUDIT_PUBLISHER=redis');
+    
+    // Memory-api service auth: production refuses static tokens; signed service JWT is required when URL is set
+    const memoryApiUrl = (env.MEMORY_API_URL ?? '').trim();
+    const memoryApiToken = envSecret(env, 'MEMORY_API_TOKEN');
+    if (memoryApiToken && !memoryServiceKeyFile) {
+      throw new ConfigError(
+        'MEMORY_API_TOKEN is not allowed in production; use MEMORY_API_SERVICE_PRIVATE_KEY_FILE and MEMORY_API_SERVICE_KEY_ID instead'
+      );
+    }
+    if (memoryApiUrl && !memoryServiceKeyFile) {
+      throw new ConfigError(
+        'MEMORY_API_SERVICE_PRIVATE_KEY_FILE is required when MEMORY_API_URL is set in production'
+      );
+    }
+    if (memoryServiceKeyFile && !memoryServiceKeyId) {
+      throw new ConfigError('MEMORY_API_SERVICE_KEY_ID is required when MEMORY_API_SERVICE_PRIVATE_KEY_FILE is set');
+    }
   }
 
   const runStoreDir = (env.RUN_STORE_DIR ?? (nodeEnv === 'test' ? '' : 'data/runs')).trim();
@@ -194,6 +214,8 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): GatewayService
         return s;
       })(),
       token: envSecret(env, 'MEMORY_API_TOKEN'),
+      serviceKeyFile: memoryServiceKeyFile,
+      serviceKeyId: memoryServiceKeyId,
       timeoutMs: envInt(env, 'MEMORY_API_TIMEOUT_MS', 5_000, 100, 30_000),
     },
     ads: {
