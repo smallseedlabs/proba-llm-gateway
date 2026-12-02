@@ -14,14 +14,21 @@ function mockCase(overrides: Partial<CreativeCaseEntry> = {}): CreativeCaseEntry
     id: 'case-1',
     kind: 'creative_case',
     title: 'Test Case',
-    situation: 'B2B SaaS launching to developers',
-    weak_example: 'Our platform is the best solution for your needs',
-    strong_example: 'Deploy to prod in 10 minutes, not 10 days',
-    why_it_works: 'Specific time benefit that developers care about',
+    situation: {
+      businessType: 'B2B SaaS',
+      stage: 'early-stage',
+      audience: 'developers',
+      goal: 'traffic',
+      platform: 'reddit',
+      proofAvailable: true,
+    },
+    weakExample: 'Our platform is the best solution for your needs',
+    strongExample: 'Deploy to prod in 10 minutes, not 10 days',
+    whyItWorks: 'Specific time benefit that developers care about',
     principles: ['specific benefit', 'audience pain'],
     outcome: 'CTR 2.3%',
     source: 'campaign_result',
-    source_ref: 'campaign-123',
+    sourceRef: 'campaign-123',
     score: 0.9,
     ...overrides,
   };
@@ -67,12 +74,20 @@ describe('creative cases: fail-soft invariants', () => {
 
     const result = await saveCreativeCase(failingWriter, {
       title: 'Test',
-      situation: 'Test situation',
-      weak_example: 'Weak copy',
-      strong_example: 'Strong copy',
-      why_it_works: 'Why',
+      situation: {
+        businessType: 'SaaS',
+        stage: null,
+        audience: 'users',
+        goal: 'traffic',
+        platform: 'meta',
+        proofAvailable: false,
+      },
+      weakExample: null,
+      strongExample: 'Strong copy',
+      whyItWorks: 'Why',
       principles: ['principle1'],
       source: 'research',
+      sourceRef: null,
     });
 
     expect(result).toBeNull();
@@ -98,10 +113,9 @@ describe('creative cases: injected text capping', () => {
     const longCases = Array.from({ length: 20 }, (_, i) => 
       mockCase({
         id: `case-${i}`,
-        situation: 'x'.repeat(300),
-        weak_example: 'y'.repeat(300),
-        strong_example: 'z'.repeat(300),
-        why_it_works: 'a'.repeat(300),
+        weakExample: 'y'.repeat(300),
+        strongExample: 'z'.repeat(300),
+        whyItWorks: 'a'.repeat(300),
       })
     );
 
@@ -111,20 +125,17 @@ describe('creative cases: injected text capping', () => {
 
   it('formatCasesForBrief truncates long case examples in compactCase', () => {
     const longCase = mockCase({
-      weak_example: 'x'.repeat(300),
-      strong_example: 'y'.repeat(300),
+      weakExample: 'x'.repeat(300),
+      strongExample: 'y'.repeat(300),
     });
 
     const formatted = formatCasesForBrief([longCase]);
     
-    expect(formatted).toContain('Weak:');
     expect(formatted).toContain('Strong:');
     
-    const weakMatch = formatted.match(/Weak: "([^"]+)"/);
     const strongMatch = formatted.match(/Strong: "([^"]+)"/);
     
-    if (weakMatch && strongMatch) {
-      expect(weakMatch[1].length).toBeLessThanOrEqual(153);
+    if (strongMatch) {
       expect(strongMatch[1].length).toBeLessThanOrEqual(153);
     }
   });

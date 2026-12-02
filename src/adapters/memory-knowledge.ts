@@ -29,19 +29,30 @@ export interface CachedPlatformKnowledge {
   observedAt?: string;
 }
 
+export interface CreativeCaseSituation {
+  businessType: string;
+  stage: string | null;
+  audience: string;
+  goal: string;
+  platform: string;
+  proofAvailable: boolean;
+}
+
 export interface CreativeCaseEntry {
   id?: string;
   kind: 'creative_case';
   title: string;
-  situation: string;
-  weak_example: string;
-  strong_example: string;
-  why_it_works: string;
+  situation: CreativeCaseSituation;
+  weakExample: string | null;
+  strongExample: string;
+  whyItWorks: string;
   principles: readonly string[];
   outcome?: string;
-  source: 'research' | 'campaign_result';
-  source_ref?: string;
+  source: 'seed' | 'research' | 'campaign_result';
+  sourceRef: string | null;
   score?: number;
+  createdAt?: string;
+  updatedAt?: string;
 }
 
 export interface CreativeCaseSearchQuery {
@@ -191,10 +202,17 @@ export class HttpMemoryKnowledgeClient implements MemoryKnowledgeReader, MemoryK
       const timeoutSignal = AbortSignal.timeout(this.timeoutMs);
       const reqSignal = signal ? AbortSignal.any([signal, timeoutSignal]) : timeoutSignal;
 
+      const body: Record<string, unknown> = { 
+        query: query.query, 
+        kind: query.kind 
+      };
+      if (query.k !== undefined) body.k = query.k;
+      if (query.platform !== undefined) body.platform = query.platform;
+
       const res = await this.fetchImpl(url, {
         method: 'POST',
         headers,
-        body: JSON.stringify(query),
+        body: JSON.stringify(body),
         signal: reqSignal,
       });
 
@@ -204,32 +222,55 @@ export class HttpMemoryKnowledgeClient implements MemoryKnowledgeReader, MemoryK
       if (!data || !Array.isArray(data.cases)) return [];
 
       const results: CreativeCaseEntry[] = [];
-      for (const entry of data.cases) {
-        if (entry && typeof entry === 'object' && entry !== null) {
-          const e = entry as Record<string, unknown>;
+      for (const item of data.cases) {
+        if (item && typeof item === 'object' && item !== null) {
+          const wrapper = item as Record<string, unknown>;
+          const c = wrapper.case;
+          if (!c || typeof c !== 'object' || c === null) continue;
+          
+          const e = c as Record<string, unknown>;
+          const sit = e.situation;
+          
           if (
             typeof e.title === 'string' &&
-            typeof e.situation === 'string' &&
-            typeof e.weak_example === 'string' &&
-            typeof e.strong_example === 'string' &&
-            typeof e.why_it_works === 'string' &&
+            typeof e.strongExample === 'string' &&
+            typeof e.whyItWorks === 'string' &&
             Array.isArray(e.principles) &&
-            (e.source === 'research' || e.source === 'campaign_result')
+            sit && typeof sit === 'object' && sit !== null &&
+            (e.source === 'seed' || e.source === 'research' || e.source === 'campaign_result')
           ) {
-            results.push({
-              id: typeof e.id === 'string' ? e.id : undefined,
-              kind: 'creative_case',
-              title: e.title,
-              situation: truncateCaseText(e.situation),
-              weak_example: truncateCaseText(e.weak_example),
-              strong_example: truncateCaseText(e.strong_example),
-              why_it_works: truncateCaseText(e.why_it_works),
-              principles: e.principles.filter((p): p is string => typeof p === 'string'),
-              outcome: typeof e.outcome === 'string' ? truncateCaseText(e.outcome) : undefined,
-              source: e.source as 'research' | 'campaign_result',
-              source_ref: typeof e.source_ref === 'string' ? e.source_ref : undefined,
-              score: typeof e.score === 'number' ? e.score : undefined,
-            });
+            const situation = sit as Record<string, unknown>;
+            if (
+              typeof situation.businessType === 'string' &&
+              typeof situation.audience === 'string' &&
+              typeof situation.goal === 'string' &&
+              typeof situation.platform === 'string' &&
+              typeof situation.proofAvailable === 'boolean'
+            ) {
+              results.push({
+                id: typeof e.id === 'string' ? e.id : undefined,
+                kind: 'creative_case',
+                title: e.title,
+                situation: {
+                  businessType: situation.businessType,
+                  stage: typeof situation.stage === 'string' ? situation.stage : null,
+                  audience: situation.audience,
+                  goal: situation.goal,
+                  platform: situation.platform,
+                  proofAvailable: situation.proofAvailable,
+                },
+                weakExample: typeof e.weakExample === 'string' ? truncateCaseText(e.weakExample) : null,
+                strongExample: truncateCaseText(e.strongExample),
+                whyItWorks: truncateCaseText(e.whyItWorks),
+                principles: e.principles.filter((p): p is string => typeof p === 'string'),
+                outcome: typeof e.outcome === 'string' ? truncateCaseText(e.outcome) : undefined,
+                source: e.source as 'seed' | 'research' | 'campaign_result',
+                sourceRef: typeof e.sourceRef === 'string' ? e.sourceRef : null,
+                score: typeof wrapper.score === 'number' ? wrapper.score : undefined,
+                createdAt: typeof e.createdAt === 'string' ? e.createdAt : undefined,
+                updatedAt: typeof e.updatedAt === 'string' ? e.updatedAt : undefined,
+              });
+            }
           }
         }
       }
@@ -255,10 +296,30 @@ export class HttpMemoryKnowledgeClient implements MemoryKnowledgeReader, MemoryK
       const timeoutSignal = AbortSignal.timeout(this.timeoutMs);
       const reqSignal = signal ? AbortSignal.any([signal, timeoutSignal]) : timeoutSignal;
 
+      const body: Record<string, unknown> = {
+        kind: entry.kind,
+        title: entry.title,
+        situation: entry.situation,
+        strongExample: entry.strongExample,
+        whyItWorks: entry.whyItWorks,
+        principles: entry.principles.slice(0, 20),
+        source: entry.source,
+      };
+      
+      if (entry.weakExample !== null && entry.weakExample !== undefined) {
+        body.weakExample = entry.weakExample;
+      }
+      if (entry.outcome !== undefined) {
+        body.outcome = entry.outcome;
+      }
+      if (entry.sourceRef !== null && entry.sourceRef !== undefined) {
+        body.sourceRef = entry.sourceRef;
+      }
+
       const res = await this.fetchImpl(url, {
         method: 'POST',
         headers,
-        body: JSON.stringify(entry),
+        body: JSON.stringify(body),
         signal: reqSignal,
       });
 

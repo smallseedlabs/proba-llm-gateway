@@ -26,6 +26,15 @@ export interface CreativeCaseContext {
   goalMetric?: string;
 }
 
+export interface CreativeCaseSituationInput {
+  businessType: string;
+  stage?: string;
+  audience: string;
+  goal: string;
+  platform: string;
+  proofAvailable: boolean;
+}
+
 function buildCaseQuery(ctx: CreativeCaseContext): string {
   const parts: string[] = [];
   
@@ -48,14 +57,26 @@ function buildCaseQuery(ctx: CreativeCaseContext): string {
   return parts.length > 0 ? parts.join(' ') : 'ad creative best practices';
 }
 
+function formatSituation(sit: import('../adapters/memory-knowledge.js').CreativeCaseSituation): string {
+  const parts = [sit.businessType];
+  if (sit.stage) parts.push(sit.stage);
+  parts.push(`targeting ${sit.audience}`);
+  parts.push(`goal: ${sit.goal}`);
+  parts.push(`${sit.platform} ads`);
+  if (!sit.proofAvailable) parts.push('limited proof');
+  return parts.join(', ');
+}
+
 function compactCase(c: CreativeCaseEntry): string {
   const lines = [
     `### ${c.title}`,
-    `Situation: ${c.situation}`,
-    `Weak: "${c.weak_example.slice(0, 150)}${c.weak_example.length > 150 ? '...' : ''}"`,
-    `Strong: "${c.strong_example.slice(0, 150)}${c.strong_example.length > 150 ? '...' : ''}"`,
-    `Why: ${c.why_it_works}`,
+    `Situation: ${formatSituation(c.situation)}`,
   ];
+  if (c.weakExample) {
+    lines.push(`Weak: "${c.weakExample.slice(0, 150)}${c.weakExample.length > 150 ? '...' : ''}"`);
+  }
+  lines.push(`Strong: "${c.strongExample.slice(0, 150)}${c.strongExample.length > 150 ? '...' : ''}"`);
+  lines.push(`Why: ${c.whyItWorks}`);
   if (c.principles.length > 0) {
     lines.push(`Principles: ${c.principles.slice(0, 3).join(', ')}`);
   }

@@ -609,7 +609,14 @@ describe('creative tools invariants', () => {
     const verb = verbByName('creative.save_learning')!;
     const args = {
       title: 'Test Case',
-      situation: 'Test situation',
+      situation: {
+        businessType: 'B2B SaaS',
+        stage: 'growth',
+        audience: 'developers',
+        goal: 'traffic',
+        platform: 'reddit',
+        proofAvailable: true,
+      },
       weak_example: 'Weak copy here',
       strong_example: 'Strong copy here',
       why_it_works: 'Why it works',
@@ -658,8 +665,13 @@ describe('creative tools invariants', () => {
         verb,
         args: {
           title: 'Test',
-          situation: 'Situation',
-          weak_example: 'Weak',
+          situation: {
+            businessType: 'SaaS',
+            audience: 'users',
+            goal: 'traffic',
+            platform: 'meta',
+            proofAvailable: false,
+          },
           strong_example: 'Strong',
           why_it_works: 'Why',
           principles: ['p1'],

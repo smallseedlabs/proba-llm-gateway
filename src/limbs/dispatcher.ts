@@ -304,15 +304,28 @@ export class DomainLimbExecutor implements LimbExecutor {
       if (count >= 3) {
         return { ok: false, code: 'rate_limit', message: 'creative.save_learning is limited to 3 saves per run' };
       }
+      
       const title = typeof call.args.title === 'string' ? call.args.title.trim() : '';
-      const situation = typeof call.args.situation === 'string' ? call.args.situation.trim() : '';
-      const weak = typeof call.args.weak_example === 'string' ? call.args.weak_example.trim() : '';
       const strong = typeof call.args.strong_example === 'string' ? call.args.strong_example.trim() : '';
       const why = typeof call.args.why_it_works === 'string' ? call.args.why_it_works.trim() : '';
       const principles = Array.isArray(call.args.principles) ? call.args.principles.filter((p): p is string => typeof p === 'string' && p.trim().length > 0) : [];
-      const sourceRef = typeof call.args.source_ref === 'string' ? call.args.source_ref.trim() : undefined;
+      const weak = typeof call.args.weak_example === 'string' && call.args.weak_example.trim() ? call.args.weak_example.trim() : null;
+      const outcome = typeof call.args.outcome === 'string' && call.args.outcome.trim() ? call.args.outcome.trim() : undefined;
+      const sourceRef = typeof call.args.source_ref === 'string' && call.args.source_ref.trim() ? call.args.source_ref.trim() : null;
       
-      if (!title || !situation || !weak || !strong || !why || principles.length === 0) {
+      const situationRaw = call.args.situation;
+      if (!isRecord(situationRaw)) {
+        return { ok: false, code: 'invalid_arguments', message: 'situation must be an object' };
+      }
+      
+      const businessType = typeof situationRaw.businessType === 'string' ? situationRaw.businessType.trim() : '';
+      const audience = typeof situationRaw.audience === 'string' ? situationRaw.audience.trim() : '';
+      const goal = typeof situationRaw.goal === 'string' ? situationRaw.goal.trim() : '';
+      const platform = typeof situationRaw.platform === 'string' ? situationRaw.platform.trim() : '';
+      const stage = typeof situationRaw.stage === 'string' && situationRaw.stage.trim() ? situationRaw.stage.trim() : null;
+      const proofAvailable = typeof situationRaw.proofAvailable === 'boolean' ? situationRaw.proofAvailable : false;
+      
+      if (!title || !businessType || !audience || !goal || !platform || !strong || !why || principles.length === 0) {
         return { ok: false, code: 'invalid_arguments', message: 'All required fields must be non-empty' };
       }
       
@@ -320,13 +333,14 @@ export class DomainLimbExecutor implements LimbExecutor {
         const { saveCreativeCase } = await import('../loop/creative-cases.js');
         const result = await saveCreativeCase(this.memoryKnowledgeWriter, {
           title,
-          situation,
-          weak_example: weak,
-          strong_example: strong,
-          why_it_works: why,
+          situation: { businessType, stage, audience, goal, platform, proofAvailable },
+          weakExample: weak,
+          strongExample: strong,
+          whyItWorks: why,
           principles,
+          outcome,
           source: 'research',
-          ...(sourceRef ? { source_ref: sourceRef } : {}),
+          sourceRef,
         }, ctx.signal);
         
         this.creativeLearningsByRun.set(ctx.traceId, count + 1);
