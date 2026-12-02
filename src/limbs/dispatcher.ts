@@ -248,6 +248,7 @@ export class DomainLimbExecutor implements LimbExecutor {
   private readonly aiMediaByRun = new Map<string, number>();
   private readonly gatheredUrlByRun = new Map<string, string>();
   private readonly goalCostLedger = new GoalCostLedger();
+  private readonly creativeLearningsByRun = new Map<string, number>();
 
   constructor(
     private readonly ads: AdsDomainPort,
@@ -277,6 +278,63 @@ export class DomainLimbExecutor implements LimbExecutor {
     }
     if (call.verb.limb === 'page' && call.verb.verb === 'attach_user_page') {
       return attachUserPage(call, ctx);
+    }
+    if (call.verb.name === 'creative.search_cases') {
+      if (!this.memoryKnowledgeReader) {
+        return { ok: true, data: { cases: [], note: 'Memory service not configured; no cases available' } };
+      }
+      const query = typeof call.args.query === 'string' ? call.args.query.trim() : '';
+      if (!query || query.length < 2) {
+        return { ok: false, code: 'invalid_arguments', message: 'query must be at least 2 characters' };
+      }
+      const platform = typeof call.args.platform === 'string' ? call.args.platform : undefined;
+      try {
+        const { searchCreativeCases } = await import('../loop/creative-cases.js');
+        const cases = await searchCreativeCases(this.memoryKnowledgeReader, { query, kind: 'creative_case', k: 4, ...(platform ? { platform } : {}) }, ctx.signal);
+        return { ok: true, data: { cases, count: cases.length } };
+      } catch {
+        return { ok: true, data: { cases: [], note: 'Memory service unavailable; no cases retrieved' } };
+      }
+    }
+    if (call.verb.name === 'creative.save_learning') {
+      if (!this.memoryKnowledgeWriter) {
+        return { ok: true, data: { saved: false, note: 'Memory service not configured; learning not saved' } };
+      }
+      const count = this.creativeLearningsByRun.get(ctx.traceId) ?? 0;
+      if (count >= 3) {
+        return { ok: false, code: 'rate_limit', message: 'creative.save_learning is limited to 3 saves per run' };
+      }
+      const title = typeof call.args.title === 'string' ? call.args.title.trim() : '';
+      const situation = typeof call.args.situation === 'string' ? call.args.situation.trim() : '';
+      const weak = typeof call.args.weak_example === 'string' ? call.args.weak_example.trim() : '';
+      const strong = typeof call.args.strong_example === 'string' ? call.args.strong_example.trim() : '';
+      const why = typeof call.args.why_it_works === 'string' ? call.args.why_it_works.trim() : '';
+      const principles = Array.isArray(call.args.principles) ? call.args.principles.filter((p): p is string => typeof p === 'string' && p.trim().length > 0) : [];
+      const sourceRef = typeof call.args.source_ref === 'string' ? call.args.source_ref.trim() : undefined;
+      
+      if (!title || !situation || !weak || !strong || !why || principles.length === 0) {
+        return { ok: false, code: 'invalid_arguments', message: 'All required fields must be non-empty' };
+      }
+      
+      try {
+        const { saveCreativeCase } = await import('../loop/creative-cases.js');
+        const result = await saveCreativeCase(this.memoryKnowledgeWriter, {
+          title,
+          situation,
+          weak_example: weak,
+          strong_example: strong,
+          why_it_works: why,
+          principles,
+          source: 'research',
+          ...(sourceRef ? { source_ref: sourceRef } : {}),
+        }, ctx.signal);
+        
+        this.creativeLearningsByRun.set(ctx.traceId, count + 1);
+        
+        return { ok: true, data: { saved: true, id: result ?? undefined, remaining: 2 - count } };
+      } catch {
+        return { ok: true, data: { saved: false, note: 'Memory service unavailable; learning not saved' } };
+      }
     }
     if (call.verb.name === 'creative.draft_post') {
       const verdict = await checkArtifact({

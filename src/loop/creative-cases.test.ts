@@ -2,12 +2,12 @@ import { describe, it, expect, vi } from 'vitest';
 import {
   fetchRelevantCases,
   formatCasesForBrief,
-  performSelfResearch,
   CREATIVE_CORE_PRINCIPLES,
+  searchCreativeCases,
+  saveCreativeCase,
   type CreativeCaseContext,
 } from './creative-cases.js';
-import type { MemoryKnowledgeReader, CreativeCaseEntry } from '../adapters/memory-knowledge.js';
-import type { ResearchArtifact } from '../types/research.js';
+import type { MemoryKnowledgeReader, MemoryKnowledgeWriter, CreativeCaseEntry } from '../adapters/memory-knowledge.js';
 
 function mockCase(overrides: Partial<CreativeCaseEntry> = {}): CreativeCaseEntry {
   return {
@@ -27,30 +27,6 @@ function mockCase(overrides: Partial<CreativeCaseEntry> = {}): CreativeCaseEntry
   };
 }
 
-function mockResearch(overrides: Partial<ResearchArtifact> = {}): ResearchArtifact {
-  return {
-    artifactId: 'artifact-1',
-    version: 1,
-    workspaceId: 'ws-1',
-    userId: 'user-1',
-    goalId: 'goal-1',
-    threadId: 'thread-1',
-    landingPageUrl: 'https://example.com',
-    inputRevision: 'rev-1',
-    status: 'accepted',
-    providerName: 'test-provider',
-    sources: [],
-    findings: [
-      { id: 'f1', text: 'Company offers API integration tools', sourceIds: ['s1'] },
-    ],
-    assumptions: [],
-    unknowns: [],
-    createdAt: '2026-01-01T00:00:00Z',
-    updatedAt: '2026-01-01T00:00:00Z',
-    ...overrides,
-  };
-}
-
 describe('creative cases: fail-soft invariants', () => {
   it('fetchRelevantCases returns empty array when memory is down', async () => {
     const failingReader: MemoryKnowledgeReader = {
@@ -59,86 +35,81 @@ describe('creative cases: fail-soft invariants', () => {
     };
 
     const ctx: CreativeCaseContext = {
-      businessType: 'SaaS',
-      stage: 'growth',
-      audience: 'developers',
-      goalMetric: 'traffic',
+      goalText: 'Launch our developer tools product',
+      researchFindings: 'API integration tools for SaaS teams',
       platform: 'reddit',
-      hasProof: true,
+      goalMetric: 'traffic',
     };
 
     const cases = await fetchRelevantCases(failingReader, ctx);
     expect(cases).toEqual([]);
   });
 
-  it('formatCasesForBrief handles empty cases gracefully', () => {
+  it('searchCreativeCases propagates to reader', async () => {
+    const reader: MemoryKnowledgeReader = {
+      searchCreativeCases: vi.fn().mockResolvedValue([mockCase()]),
+      readPlatformMinimums: vi.fn(),
+    };
+
+    const result = await searchCreativeCases(reader, { query: 'test', kind: 'creative_case', k: 4 });
+    expect(result).toEqual([mockCase()]);
+    expect(reader.searchCreativeCases).toHaveBeenCalledWith(
+      { query: 'test', kind: 'creative_case', k: 4 },
+      undefined
+    );
+  });
+
+  it('saveCreativeCase returns null when memory write fails', async () => {
+    const failingWriter: MemoryKnowledgeWriter = {
+      writePlatformMinimums: vi.fn(),
+      writeCreativeCase: vi.fn().mockResolvedValue(null),
+    };
+
+    const result = await saveCreativeCase(failingWriter, {
+      title: 'Test',
+      situation: 'Test situation',
+      weak_example: 'Weak copy',
+      strong_example: 'Strong copy',
+      why_it_works: 'Why',
+      principles: ['principle1'],
+      source: 'research',
+    });
+
+    expect(result).toBeNull();
+  });
+
+  it('formatCasesForBrief includes core principles when no cases', () => {
     const formatted = formatCasesForBrief([]);
-    expect(formatted).toBe('');
+    expect(formatted).toContain('creative guidance');
+    expect(formatted).toContain('Hook');
+    expect(formatted).toContain('Benefit');
+    expect(formatted).toContain('Honesty');
   });
 
-  it('formatCasesForBrief includes core principles when no cases available', () => {
-    expect(CREATIVE_CORE_PRINCIPLES).toContain('Hook');
-    expect(CREATIVE_CORE_PRINCIPLES).toContain('Benefit');
-    expect(CREATIVE_CORE_PRINCIPLES).toContain('Honesty');
-  });
-});
-
-describe('creative cases: bounded extra research', () => {
-  it('performSelfResearch never exceeds MAX_EXTRA_RESEARCH_FETCHES (3)', async () => {
-    const fetchedUrls: string[] = [];
-    const webRead = vi.fn().mockImplementation(async (url: string) => {
-      fetchedUrls.push(url);
-      return { ok: true, text: 'Sample content about our product features.' };
-    });
-
-    const thinResearch = mockResearch({ findings: [] });
-    const result = await performSelfResearch(
-      thinResearch,
-      'https://example.com/landing',
-      webRead
-    );
-
-    expect(fetchedUrls.length).toBeLessThanOrEqual(3);
-    expect(result.additionalUrls.length).toBeLessThanOrEqual(3);
-  });
-
-  it('performSelfResearch skips when research is not thin', async () => {
-    const webRead = vi.fn();
-
-    const richResearch = mockResearch({
-      findings: [
-        { id: 'f1', text: 'Product features include real-time sync and pricing at $99/mo', sourceIds: ['s1'] },
-        { id: 'f2', text: 'Customer testimonials show benefit of faster deployment', sourceIds: ['s2'] },
-      ],
-    });
-
-    const result = await performSelfResearch(
-      richResearch,
-      'https://example.com/landing',
-      webRead
-    );
-
-    expect(webRead).not.toHaveBeenCalled();
-    expect(result.didResearch).toBe(false);
-  });
-
-  it('performSelfResearch handles read failures gracefully', async () => {
-    const webRead = vi.fn().mockRejectedValue(new Error('Network error'));
-
-    const thinResearch = mockResearch({ findings: [] });
-    const result = await performSelfResearch(
-      thinResearch,
-      'https://example.com/landing',
-      webRead
-    );
-
-    expect(result.didResearch).toBe(false);
-    expect(result.learnings).toEqual([]);
+  it('formatCasesForBrief includes core principles with cases', () => {
+    const formatted = formatCasesForBrief([mockCase()]);
+    expect(formatted).toContain(CREATIVE_CORE_PRINCIPLES);
+    expect(formatted).toContain('creative cases');
   });
 });
 
 describe('creative cases: injected text capping', () => {
-  it('formatCasesForBrief truncates long case examples', () => {
+  it('formatCasesForBrief caps total chars at MAX_TOTAL_CASE_TEXT_CHARS (2000)', () => {
+    const longCases = Array.from({ length: 20 }, (_, i) => 
+      mockCase({
+        id: `case-${i}`,
+        situation: 'x'.repeat(300),
+        weak_example: 'y'.repeat(300),
+        strong_example: 'z'.repeat(300),
+        why_it_works: 'a'.repeat(300),
+      })
+    );
+
+    const formatted = formatCasesForBrief(longCases);
+    expect(formatted.length).toBeLessThanOrEqual(2000);
+  });
+
+  it('formatCasesForBrief truncates long case examples in compactCase', () => {
     const longCase = mockCase({
       weak_example: 'x'.repeat(300),
       strong_example: 'y'.repeat(300),
@@ -158,12 +129,23 @@ describe('creative cases: injected text capping', () => {
     }
   });
 
-  it('formatCasesForBrief limits number of cases to 4', () => {
-    const cases = Array.from({ length: 10 }, (_, i) => mockCase({ id: `case-${i}` }));
-    const formatted = formatCasesForBrief(cases);
+  it('fetchRelevantCases caps results to 4', async () => {
+    const manyCases = Array.from({ length: 20 }, (_, i) => mockCase({ id: `case-${i}` }));
     
-    const caseMatches = formatted.match(/###/g);
-    expect(caseMatches?.length ?? 0).toBeLessThanOrEqual(4);
+    const reader: MemoryKnowledgeReader = {
+      searchCreativeCases: vi.fn().mockResolvedValue(manyCases),
+      readPlatformMinimums: vi.fn(),
+    };
+
+    const ctx: CreativeCaseContext = {
+      goalText: 'Launch product',
+      researchFindings: 'Developer tools',
+      platform: 'reddit',
+      goalMetric: 'traffic',
+    };
+
+    const cases = await fetchRelevantCases(reader, ctx);
+    expect(cases.length).toBeLessThanOrEqual(4);
   });
 
   it('formatCasesForBrief limits principles shown to 3', () => {
@@ -184,43 +166,20 @@ describe('creative cases: injected text capping', () => {
       expect(principleCount).toBeLessThanOrEqual(3);
     }
   });
-
-  it('fetchRelevantCases caps results to 4', async () => {
-    const manyCases = Array.from({ length: 20 }, (_, i) => mockCase({ id: `case-${i}` }));
-    
-    const reader: MemoryKnowledgeReader = {
-      searchCreativeCases: vi.fn().mockResolvedValue(manyCases),
-      readPlatformMinimums: vi.fn(),
-    };
-
-    const ctx: CreativeCaseContext = {
-      businessType: 'SaaS',
-      stage: 'growth',
-      audience: 'developers',
-      goalMetric: 'traffic',
-      platform: 'reddit',
-      hasProof: true,
-    };
-
-    const cases = await fetchRelevantCases(reader, ctx);
-    expect(cases.length).toBeLessThanOrEqual(4);
-  });
 });
 
 describe('creative cases: query building', () => {
-  it('buildCaseQuery includes relevant context elements', async () => {
+  it('buildCaseQuery includes goal text and research findings', async () => {
     const reader: MemoryKnowledgeReader = {
       searchCreativeCases: vi.fn().mockResolvedValue([]),
       readPlatformMinimums: vi.fn(),
     };
 
     const ctx: CreativeCaseContext = {
-      businessType: 'SaaS',
-      stage: 'growth',
-      audience: 'developers',
-      goalMetric: 'traffic',
+      goalText: 'Launch our developer tools product to SaaS teams',
+      researchFindings: 'API integration tools, pricing at $99/mo, 500+ customers',
       platform: 'reddit',
-      hasProof: false,
+      goalMetric: 'traffic',
     };
 
     await fetchRelevantCases(reader, ctx);
@@ -231,5 +190,44 @@ describe('creative cases: query building', () => {
     const query = searchCall[0].query;
     expect(typeof query).toBe('string');
     expect(query.length).toBeGreaterThan(0);
+    expect(query).toContain('Launch our developer tools');
+    expect(query).toContain('API integration');
+  });
+
+  it('buildCaseQuery truncates long goal text to 200 chars', async () => {
+    const reader: MemoryKnowledgeReader = {
+      searchCreativeCases: vi.fn().mockResolvedValue([]),
+      readPlatformMinimums: vi.fn(),
+    };
+
+    const ctx: CreativeCaseContext = {
+      goalText: 'x'.repeat(500),
+      researchFindings: 'findings',
+      platform: 'reddit',
+    };
+
+    await fetchRelevantCases(reader, ctx);
+    
+    const query = (reader.searchCreativeCases as ReturnType<typeof vi.fn>).mock.calls[0][0].query;
+    const goalTextInQuery = query.split(' ')[0];
+    expect(goalTextInQuery.length).toBeLessThanOrEqual(200);
+  });
+
+  it('buildCaseQuery truncates research findings to 300 chars', async () => {
+    const reader: MemoryKnowledgeReader = {
+      searchCreativeCases: vi.fn().mockResolvedValue([]),
+      readPlatformMinimums: vi.fn(),
+    };
+
+    const ctx: CreativeCaseContext = {
+      goalText: 'Launch',
+      researchFindings: 'y'.repeat(500),
+      platform: 'reddit',
+    };
+
+    await fetchRelevantCases(reader, ctx);
+    
+    const query = (reader.searchCreativeCases as ReturnType<typeof vi.fn>).mock.calls[0][0].query;
+    expect(query.length).toBeLessThanOrEqual(600);
   });
 });

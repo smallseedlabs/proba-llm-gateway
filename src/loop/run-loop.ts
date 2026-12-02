@@ -297,13 +297,19 @@ export async function runBoundedLoop(
           ? rawConnected.filter((p): p is string => typeof p === 'string' && p.trim().length > 0)
           : [];
         
+        const goalText = typeof request.command.payload === 'object' && request.command.payload !== null && 'text' in request.command.payload
+          ? String((request.command.payload as { text: unknown }).text)
+          : '';
+        
+        const researchFindings = research?.status === 'accepted'
+          ? research.findings.slice(0, 3).map(f => f.text).join('; ')
+          : '';
+        
         const caseContext: CreativeCaseContext = {
-          businessType: undefined,
-          stage: undefined,
-          audience: undefined,
-          goalMetric: request.stepType === 'plan_goal' ? 'traffic' : undefined,
+          goalText,
+          researchFindings,
           platform: connected.length === 1 ? connected[0] : undefined,
-          hasProof: research?.status === 'accepted' && (research.findings?.length ?? 0) > 0,
+          goalMetric: request.stepType === 'plan_goal' ? 'traffic' : undefined,
         };
         
         const cases = await fetchRelevantCases(deps.knowledge, caseContext, cancellation.signal);

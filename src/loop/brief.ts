@@ -58,6 +58,13 @@ const GROUNDING =
   'Cite them in plan.evidence ({decision, source: example|research|metrics, ref, note}; ref = the example id or research finding id) and set plan.confidence (low|medium|high). ' +
   'When there are no relevant examples or cases, research first and set plan.confidence to low; never fall back to a generic rule. Explain each choice in plan.reasons.';
 
+const CREATIVE_PROCESS =
+  'Creative process: When landing page evidence is thin (only brand-level findings, no product details), use web.read to read linked pages on the destination site (e.g. /about, /features) ' +
+  'and comparable ads/pages in the niche (bounded: max 3 extra reads). Save distilled learnings with creative.save_learning. ' +
+  'Then draft 3 candidate creatives. Compare each against the retrieved case studies (or search more with creative.search_cases). ' +
+  'Pick the strongest and state why in plan.evidence. If the business offer is still unknown: operator mode asks one short question via the existing ask mechanism; ' +
+  'managed mode picks the best honest option.';
+
 function autonomousBriefSection(request: HubRunRequest | undefined): string {
   if (!request || !isAutonomousStepType(request.stepType)) return '';
   const payload = request.command.payload;
@@ -97,6 +104,7 @@ export function runBriefText(request: HubRunRequest | undefined, facts: RunBrief
     creativeLine(request),
     GROUNDING,
     facts.creativeCases ?? '',
+    CREATIVE_PROCESS,
     'You choose these yourself and put them on the creative.draft_post card (plan + targeting); the operator can override any of it.',
     'Invariants: match ads.create_campaign currency to the goal/workspace caps currency in context. Ads creates every campaign PAUSED with a lifetime cap and an end date; ' +
       'after a create succeeds say it was created paused and that nothing delivers or spends until it is activated; never call a paused campaign live. ' +
