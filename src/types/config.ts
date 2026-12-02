@@ -185,6 +185,8 @@ export interface LearningConfig {
   allowedSources: readonly string[];
   /** Path to learning-examples.json (training data showing HOW to learn). */
   examplesFile: string;
+  /** Path to persist learning state (lastRunAt, runningRunId) for schedule survival. */
+  stateFile: string;
 }
 
 export interface GatewayServiceConfig {

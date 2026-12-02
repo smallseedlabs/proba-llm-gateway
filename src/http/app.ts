@@ -40,6 +40,7 @@ export interface AppDeps {
   audit: AuditPublisher;
   clock: Clock;
   logger: Logger;
+  learningScheduler?: import('../learning/scheduler.js').LearningScheduler;
   ready?: () => Promise<Record<string, 'ok' | 'fail'>>;
 }
 
@@ -173,6 +174,15 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
   });
 
   await registerAdminGuardrails(app, deps);
+  
+  if (deps.adminAuth && deps.learningScheduler) {
+    const { registerAdminLearning } = await import('./admin-learning.js');
+    await registerAdminLearning(app, {
+      adminAuth: deps.adminAuth,
+      learningScheduler: deps.learningScheduler,
+      logger: deps.logger,
+    });
+  }
 
   return app;
 }

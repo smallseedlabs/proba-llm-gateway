@@ -298,6 +298,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): GatewayService
         'https://support.google.com/google-ads/',
       ]),
       examplesFile: (env.LEARNING_EXAMPLES_FILE ?? 'config/learning-examples.json').trim(),
+      stateFile: (env.LEARNING_STATE_FILE ?? (nodeEnv === 'test' ? '' : 'data/learning-state.json')).trim(),
     },
   };
   return { ...config, guardrails: loadGuardrails(env, config.limits) };

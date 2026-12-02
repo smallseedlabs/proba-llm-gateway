@@ -24,6 +24,7 @@ export interface LimbExecutionContext {
   userId: string;
   goalId?: string;
   threadId?: string;
+  stepType?: string;
   traceId: string;
   signal: AbortSignal;
   approval: ApprovalDecision;

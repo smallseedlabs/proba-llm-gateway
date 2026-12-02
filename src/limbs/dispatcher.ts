@@ -273,6 +273,12 @@ export class DomainLimbExecutor implements LimbExecutor {
   }
 
   async execute(call: LimbCall, ctx: LimbExecutionContext): Promise<LimbResult> {
+    // Learning run enforcement: check verb allowlist
+    if (ctx.stepType === 'autonomous_learning') {
+      const { enforceLearningVerb } = await import('../loop/learning-enforcement.js');
+      enforceLearningVerb(call.verb.name);
+    }
+    
     if (ctx.approval.status !== 'granted' && call.verb.requiresApproval) {
       throw new ToolRefusedError(`refusing ${call.verb.name}: Hub approval is not granted`);
     }
@@ -300,6 +306,15 @@ export class DomainLimbExecutor implements LimbExecutor {
       if (!this.memoryKnowledgeWriter) {
         return { ok: true, data: { saved: false, note: 'Memory service not configured; learning not saved' } };
       }
+      
+      // Learning run enforcement: check budget
+      if (ctx.stepType === 'autonomous_learning' && isRecord(ctx.domainState.learningConstraints)) {
+        const { enforceLearningBudget, updateLearningBudget } = await import('../loop/learning-enforcement.js');
+        const constraints = ctx.domainState.learningConstraints as unknown as import('../loop/learning-flow.js').LearningRunConstraints;
+        enforceLearningBudget('creative.save_learning', constraints);
+        ctx.domainState.learningConstraints = updateLearningBudget(constraints, 'creative.save_learning');
+      }
+      
       const count = this.creativeLearningsByRun.get(ctx.traceId) ?? 0;
       if (count >= 3) {
         return { ok: false, code: 'rate_limit', message: 'creative.save_learning is limited to 3 saves per run' };
@@ -420,6 +435,16 @@ export class DomainLimbExecutor implements LimbExecutor {
     }
     if (call.verb.name === 'web.read') {
       const url = typeof call.args.url === 'string' ? call.args.url : '';
+      
+      // Learning run enforcement: check source allowlist and budget
+      if (ctx.stepType === 'autonomous_learning' && isRecord(ctx.domainState.learningConstraints)) {
+        const { enforceLearningSource, enforceLearningBudget, updateLearningBudget } = await import('../loop/learning-enforcement.js');
+        const constraints = ctx.domainState.learningConstraints as unknown as import('../loop/learning-flow.js').LearningRunConstraints;
+        enforceLearningSource(url, constraints);
+        enforceLearningBudget('web.read', constraints);
+        ctx.domainState.learningConstraints = updateLearningBudget(constraints, 'web.read');
+      }
+      
       const find = typeof call.args.find === 'string' ? call.args.find : undefined;
       const cacheKey = `${url}|${find ?? ''}`;
       const seenReads = (isRecord(ctx.domainState.webReadCache) ? ctx.domainState.webReadCache : {}) as Record<string, boolean>;

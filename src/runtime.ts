@@ -77,6 +77,7 @@ export interface GatewayRuntime {
   clock: Clock;
   logger: Logger;
   llm: LlmClient;
+  learningScheduler?: import('./learning/scheduler.js').LearningScheduler;
   ready(): Promise<Record<string, 'ok' | 'fail'>>;
   close(): Promise<void>;
 }
@@ -279,6 +280,22 @@ export async function createRuntime(config: GatewayServiceConfig, overrides: Run
     knowledge: memoryKnowledgeClient,
   });
 
+  let learningScheduler: import('./learning/scheduler.js').LearningScheduler | undefined;
+  if (config.learning.enabled && config.env !== 'test') {
+    const { LearningScheduler } = await import('./learning/scheduler.js');
+    const { startLearningRun } = await import('./loop/start-learning-run.js');
+    
+    learningScheduler = new LearningScheduler(
+      config.learning,
+      clock,
+      logger,
+      async () => {
+        const examples = learningScheduler?.getExamples();
+        return await startLearningRun(coordinator, config, examples);
+      }
+    );
+  }
+
   return {
     config,
     coordinator,
@@ -288,6 +305,7 @@ export async function createRuntime(config: GatewayServiceConfig, overrides: Run
     clock,
     logger,
     llm,
+    learningScheduler,
     async ready() {
       const checks: Record<string, 'ok' | 'fail'> = { config: 'ok' };
       if (config.audit.kind === 'log') {

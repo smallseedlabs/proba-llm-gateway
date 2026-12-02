@@ -94,6 +94,7 @@ export function testConfig(overrides: Partial<GatewayServiceConfig> = {}): Gatew
       maxCostUsd: 2.0,
       allowedSources: [],
       examplesFile: 'config/learning-examples.json',
+      stateFile: '',
     },
     ...overrides,
   };
