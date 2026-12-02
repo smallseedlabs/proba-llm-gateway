@@ -957,16 +957,26 @@ async function dispatchTools(
         );
         const handleApprovalMode = request.stepType === 'handle_approval';
         
-        if (oneClickActive || handleApprovalMode) {
+        // Only rebalance on platform-constraint rejections, not auth/network/ambiguous errors
+        const isPlatformConstraintError = 
+          result.code === 'provider_refused' ||
+          result.code === 'validation_error' ||
+          result.code === 'invalid_budget' ||
+          result.code === 'minimum_budget_not_met';
+        
+        if ((oneClickActive || handleApprovalMode) && isPlatformConstraintError) {
           const createdCampaigns = (Array.isArray(record.domainState.createdCampaigns)
             ? record.domainState.createdCampaigns
             : []) as CreatedCampaign[];
           
-          const failedPlatform = typeof decision.args.platform === 'string' ? decision.args.platform : 'reddit';
+          // No fallback - require explicit platform
+          const failedPlatform = typeof decision.args.platform === 'string' ? decision.args.platform : undefined;
           const failedDailyBudget = typeof decision.args.dailyBudget === 'number' ? decision.args.dailyBudget : undefined;
           const failedLifetimeBudget = typeof decision.args.lifetimeBudget === 'number' ? decision.args.lifetimeBudget : undefined;
+          const failedSchedule = decision.args.schedule as { endTime?: string } | undefined;
+          const failedEndTime = failedSchedule?.endTime;
           
-          if (failedDailyBudget && createdCampaigns.length > 0) {
+          if (failedPlatform && failedDailyBudget && failedEndTime && createdCampaigns.length > 0) {
             const rebalanceCtx: RebalanceContext = {
               failedPlatform,
               failedDailyBudget,
@@ -980,15 +990,35 @@ async function dispatchTools(
             const rebalanceResult = calculateRebalanceUpdates(rebalanceCtx);
             
             if (rebalanceResult.eligible && rebalanceResult.updates) {
-              for (const update of rebalanceResult.updates) {
-                try {
-                  const updateArgs: Record<string, unknown> = {
-                    probaCampaignId: update.probaCampaignId,
-                    dailyBudget: update.newDailyBudget,
-                  };
-                  if (update.newLifetimeBudget !== undefined) {
-                    updateArgs.lifetimeBudget = update.newLifetimeBudget;
-                  }
+              // Verify end date is never changed and stays within approved bounds
+              const approvedEndDate = (record.domainState.approvedLaunchContext as ApprovedLaunchContext | undefined)?.endDateApproved;
+              if (!approvedEndDate || failedEndTime !== approvedEndDate) {
+                // End date mismatch - don't rebalance
+                record.events.push(
+                  gatewayAuditEvent(request, {
+                    action: 'tool.failed',
+                    outcome: 'failure',
+                    occurredAt: deps.clock.isoNow(),
+                    errorMessage: 'Rebalance skipped: end date mismatch',
+                    details: {
+                      rebalance: true,
+                      fromPlatform: failedPlatform,
+                      reason: 'end_date_mismatch',
+                    },
+                  })
+                );
+              } else {
+                for (const update of rebalanceResult.updates) {
+                  try {
+                    const updateArgs: Record<string, unknown> = {
+                      probaCampaignId: update.probaCampaignId,
+                      dailyBudget: update.newDailyBudget,
+                    };
+                    if (update.newLifetimeBudget !== undefined) {
+                      updateArgs.lifetimeBudget = update.newLifetimeBudget;
+                    }
+                    // Explicitly preserve the end date - never change it
+                    updateArgs.schedule = { endTime: approvedEndDate };
                   
                   const updateResult = await deps.tools.execute(
                     { 
@@ -1038,46 +1068,48 @@ async function dispatchTools(
                         lifetimeBudget: update.newLifetimeBudget,
                       };
                     }
+                    }
+                  } catch (err) {
+                    // Log rebalance failure but don't throw - the original failure already failed
+                    record.events.push(
+                      gatewayAuditEvent(request, {
+                        action: 'tool.failed',
+                        outcome: 'failure',
+                        occurredAt: deps.clock.isoNow(),
+                        errorMessage: err instanceof Error ? err.message : 'rebalance update failed',
+                        details: {
+                          verb: 'ads.update_campaign',
+                          rebalance: true,
+                          fromPlatform: failedPlatform,
+                          toPlatform: update.platform,
+                        },
+                      })
+                    );
                   }
-                } catch (err) {
-                  // Log rebalance failure but don't throw - the original failure already failed
-                  record.events.push(
-                    gatewayAuditEvent(request, {
-                      action: 'tool.failed',
-                      outcome: 'failure',
-                      occurredAt: deps.clock.isoNow(),
-                      errorMessage: err instanceof Error ? err.message : 'rebalance update failed',
-                      details: {
-                        verb: 'ads.update_campaign',
-                        rebalance: true,
-                        fromPlatform: failedPlatform,
-                        toPlatform: update.platform,
-                      },
-                    })
-                  );
                 }
+                
+                // Add user-facing plain-language message (no internal codes)
+                const platformsList = rebalanceResult.updates.map(u => u.platform).join(' and ');
+                record.messages.push({
+                  role: 'assistant',
+                  content: `${failedPlatform} campaign creation failed: ${result.message}. Automatically rebalanced the ${failedDailyBudget}/day budget to ${platformsList} within the originally approved total and end date.`,
+                });
+                
+                await deps.persist(record);
               }
-              
-              // Add user-facing message about rebalance
-              record.messages.push({
-                role: 'assistant',
-                content: rebalanceResult.auditMessage ?? 
-                  `${failedPlatform} campaign creation failed after retries. Automatically rebalanced ${failedDailyBudget}/day to successful platforms within approved bounds.`,
-              });
-              
-              await deps.persist(record);
             }
           }
         }
       }
       
-      // Store approved launch context when oneClick is active and creating first campaign
+      // Store approved launch context when creating first campaign under explicit approved launch
       if (decision.verb.name === 'ads.create_campaign' && result.ok) {
         const oneClickActive = Boolean(
           (request.command.payload as { oneClick?: unknown } | undefined)?.oneClick || record.domainState.oneClick
         );
+        const handleApprovalMode = request.stepType === 'handle_approval';
         
-        if (oneClickActive && !record.domainState.approvedLaunchContext) {
+        if ((oneClickActive || handleApprovalMode) && !record.domainState.approvedLaunchContext) {
           const effectiveCaps = mergeSpendCaps(deps.config.ads?.goalCaps ?? {}, request.goalSpendCaps);
           const schedule = decision.args.schedule as { endTime?: string } | undefined;
           const endTime = schedule?.endTime;

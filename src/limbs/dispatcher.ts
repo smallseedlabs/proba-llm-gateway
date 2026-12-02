@@ -384,22 +384,24 @@ export class DomainLimbExecutor implements LimbExecutor {
         return { ok: true, data: known[platform] };
       }
       
-      // Load cached platform knowledge from memory API if available and not stale
-      if (this.memoryKnowledgeReader && !ctx.domainState.cachedPlatformKnowledge) {
+      // Load cached platform knowledge from memory API if available (server filters by TTL)
+      if (this.memoryKnowledgeReader) {
         try {
           const cached = await this.memoryKnowledgeReader.readPlatformMinimums(ctx.workspaceId, [platform], ctx.signal);
-          const knowledgeMap: Record<string, { minDailyBudget: number; currency: string }> = {};
+          const existing = (isRecord(ctx.domainState.cachedPlatformKnowledge) 
+            ? ctx.domainState.cachedPlatformKnowledge 
+            : {}) as Record<string, { minDailyBudget: number; currency: string }>;
+          
+          // Merge per platform instead of caching only once
           for (const entry of cached) {
-            // Check staleness: platform_error entries have 7-day TTL, platform_api 1 day
-            const observedAt = entry.observedAt ?? entry.asOf;
-            const ttl = entry.source === 'platform_error' ? 604_800_000 : 86_400_000; // ms
-            const isStale = observedAt ? Date.now() - Date.parse(observedAt) > ttl : true;
-            if (!isStale) {
-              knowledgeMap[entry.platform] = { minDailyBudget: entry.minDailyBudget, currency: entry.currency };
-            }
+            existing[entry.platform] = { 
+              minDailyBudget: entry.minDailyBudget, 
+              currency: entry.currency 
+            };
           }
-          if (Object.keys(knowledgeMap).length > 0) {
-            ctx.domainState.cachedPlatformKnowledge = knowledgeMap;
+          
+          if (Object.keys(existing).length > 0) {
+            ctx.domainState.cachedPlatformKnowledge = existing;
           }
         } catch {
           // Best-effort: continue without cached knowledge if memory API fails

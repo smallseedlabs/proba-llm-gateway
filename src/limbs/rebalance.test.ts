@@ -3,6 +3,7 @@ import {
   calculateRebalanceUpdates,
   isRebalanceEligible,
   verifyRebalanceBounds,
+  type ApprovedLaunchContext,
   type CreatedCampaign,
   type RebalanceContext,
 } from './rebalance.js';
@@ -42,6 +43,13 @@ describe('isRebalanceEligible', () => {
 });
 
 describe('calculateRebalanceUpdates', () => {
+  const approvedContext: ApprovedLaunchContext = {
+    lifetimeTotalApproved: 500,
+    endDateApproved: '2026-12-31T00:00:00Z',
+    cellsApproved: [],
+    currency: 'USD',
+  };
+
   it('distributes failed budget proportionally to successful campaigns', () => {
     const ctx: RebalanceContext = {
       failedPlatform: 'reddit',
@@ -53,6 +61,7 @@ describe('calculateRebalanceUpdates', () => {
         { probaCampaignId: 'camp-1', platform: 'meta', dailyBudget: 20, lifetimeBudget: 140, providerStatus: 'PAUSED' },
         { probaCampaignId: 'camp-2', platform: 'google', dailyBudget: 30, lifetimeBudget: 210, providerStatus: 'PAUSED' },
       ],
+      approvedContext,
     };
 
     const result = calculateRebalanceUpdates(ctx);
@@ -106,6 +115,7 @@ describe('calculateRebalanceUpdates', () => {
       successfulCampaigns: [
         { probaCampaignId: 'camp-1', platform: 'meta', dailyBudget: 20, providerStatus: 'PAUSED' },
       ],
+      approvedContext,
     };
 
     const result = calculateRebalanceUpdates(ctx);

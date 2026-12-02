@@ -64,10 +64,12 @@ export class HttpMemoryKnowledgeClient implements MemoryKnowledgeReader, MemoryK
     
     const results: CachedPlatformKnowledge[] = [];
     
+    // Query each platform separately since the API filters by platform
     await Promise.allSettled(
       platforms.map(async (platform) => {
         try {
-          const url = `${this.baseUrl}/v1/knowledge/platforms/${encodeURIComponent(workspaceId)}/${encodeURIComponent(platform)}`;
+          const params = new URLSearchParams({ platform, workspaceId });
+          const url = `${this.baseUrl}/v1/knowledge/platforms?${params}`;
           const headers: Record<string, string> = { 'Accept': 'application/json' };
           if (this.token) {
             headers.Authorization = `Bearer ${this.token}`;
@@ -82,9 +84,28 @@ export class HttpMemoryKnowledgeClient implements MemoryKnowledgeReader, MemoryK
           });
           
           if (res.ok) {
-            const data = await res.json() as CachedPlatformKnowledge;
-            if (data && typeof data.platform === 'string' && typeof data.minDailyBudget === 'number') {
-              results.push(data);
+            const data = await res.json() as { entries?: unknown[] };
+            if (data && Array.isArray(data.entries)) {
+              for (const entry of data.entries) {
+                if (entry && typeof entry === 'object' && entry !== null) {
+                  const e = entry as Record<string, unknown>;
+                  if (
+                    typeof e.platform === 'string' &&
+                    typeof e.minDailyBudget === 'number' &&
+                    typeof e.currency === 'string'
+                  ) {
+                    results.push({
+                      platform: e.platform,
+                      currency: e.currency,
+                      minDailyBudget: e.minDailyBudget,
+                      objective: typeof e.objective === 'string' ? e.objective as PlatformKnowledgeObjective : undefined,
+                      source: (e.source === 'platform_api' || e.source === 'research' || e.source === 'platform_error') ? e.source : 'platform_api',
+                      asOf: typeof e.asOf === 'string' ? e.asOf : undefined,
+                      observedAt: typeof e.observedAt === 'string' ? e.observedAt : undefined,
+                    });
+                  }
+                }
+              }
             }
           }
         } catch {

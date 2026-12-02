@@ -17,7 +17,7 @@ import { MemoryRunStore } from './adapters/memory-run-store.js';
 import { SystemClock } from './adapters/system-clock.js';
 import { HttpLlmClient } from './adapters/http-llm-client.js';
 import { HttpContextClient } from './adapters/http-context-client.js';
-import { HttpMemoryKnowledgeWriter } from './adapters/memory-knowledge.js';
+import { HttpMemoryKnowledgeClient } from './adapters/memory-knowledge.js';
 import { FailClosedApprovalGate } from './adapters/fail-closed-approval.js';
 import { CatalogPolicyEngine } from './limbs/policy.js';
 import { DomainLimbExecutor } from './limbs/dispatcher.js';
@@ -229,15 +229,15 @@ export async function createRuntime(config: GatewayServiceConfig, overrides: Run
       ? new MemoryActionOutcomeStore(config.env)
       : new FileActionOutcomeStore(config.actionPolicy.outcomeStoreDir));
   const researchRuntime = { provider: researchProvider, store: researchStore, clock };
-  const memoryKnowledgeWriter = config.memoryApi?.baseUrl
-    ? new HttpMemoryKnowledgeWriter({
+  const memoryKnowledgeClient = config.memoryApi?.baseUrl
+    ? new HttpMemoryKnowledgeClient({
         baseUrl: config.memoryApi.baseUrl,
         token: config.memoryApi.token,
         timeoutMs: config.memoryApi.timeoutMs,
         fetchImpl: overrides.fetch,
       })
     : undefined;
-  const tools = overrides.tools ?? new DomainLimbExecutor(ads, researchRuntime, config.ads.goalCaps, memoryKnowledgeWriter);
+  const tools = overrides.tools ?? new DomainLimbExecutor(ads, researchRuntime, config.ads.goalCaps, memoryKnowledgeClient, memoryKnowledgeClient);
   const runs =
     overrides.runs ??
     (config.env === 'test' || !config.runStoreDir ? new MemoryRunStore(config.env) : new FileRunStore(config.runStoreDir));

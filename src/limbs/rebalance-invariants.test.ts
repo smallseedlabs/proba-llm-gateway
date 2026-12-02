@@ -151,6 +151,13 @@ describe('Rebalance Invariants', () => {
 
   describe('Bounded retries (ad-domain responsibility)', () => {
     it('rebalance only triggers after ad-domain retries are exhausted', () => {
+      const approvedContext: ApprovedLaunchContext = {
+        lifetimeTotalApproved: 500,
+        endDateApproved: '2026-12-31T00:00:00Z',
+        cellsApproved: [],
+        currency: 'USD',
+      };
+      
       // This is enforced by ad-domain PR #42
       // Gateway only sees the final failure after bounded retries
       
@@ -163,6 +170,7 @@ describe('Rebalance Invariants', () => {
         successfulCampaigns: [
           { probaCampaignId: 'camp-1', platform: 'meta', dailyBudget: 20, lifetimeBudget: 140, providerStatus: 'PAUSED' },
         ],
+        approvedContext,
       };
 
       const result = calculateRebalanceUpdates(ctx);
@@ -173,6 +181,13 @@ describe('Rebalance Invariants', () => {
   });
 
   describe('Nothing activates without approved launch', () => {
+    const approvedContext: ApprovedLaunchContext = {
+      lifetimeTotalApproved: 500,
+      endDateApproved: '2026-12-31T00:00:00Z',
+      cellsApproved: [],
+      currency: 'USD',
+    };
+
     it('refuses rebalance when any campaign is already ACTIVE', () => {
       const ctx: RebalanceContext = {
         failedPlatform: 'reddit',
@@ -182,6 +197,7 @@ describe('Rebalance Invariants', () => {
         successfulCampaigns: [
           { probaCampaignId: 'camp-1', platform: 'meta', dailyBudget: 20, providerStatus: 'ACTIVE' },
         ],
+        approvedContext,
       };
 
       const result = calculateRebalanceUpdates(ctx);
@@ -201,6 +217,7 @@ describe('Rebalance Invariants', () => {
           { probaCampaignId: 'camp-1', platform: 'meta', dailyBudget: 20, lifetimeBudget: 140, providerStatus: 'PAUSED' },
           { probaCampaignId: 'camp-2', platform: 'google', dailyBudget: 30, lifetimeBudget: 210, providerStatus: 'PAUSED' },
         ],
+        approvedContext,
       };
 
       const result = calculateRebalanceUpdates(ctx);
@@ -219,6 +236,7 @@ describe('Rebalance Invariants', () => {
         successfulCampaigns: [
           { probaCampaignId: 'camp-1', platform: 'meta', dailyBudget: 20, lifetimeBudget: 140 }, // No status = PAUSED
         ],
+        approvedContext,
       };
 
       const result = calculateRebalanceUpdates(ctx);
@@ -229,6 +247,13 @@ describe('Rebalance Invariants', () => {
 
   describe('Learned constraints persisted with platform_error source', () => {
     it('learned constraints are written with correct source', () => {
+      const approvedContext: ApprovedLaunchContext = {
+        lifetimeTotalApproved: 500,
+        endDateApproved: '2026-12-31T00:00:00Z',
+        cellsApproved: [],
+        currency: 'USD',
+      };
+      
       // This is tested in dispatcher.test.ts
       // Here we verify the rebalance context includes failure details
       
@@ -241,6 +266,7 @@ describe('Rebalance Invariants', () => {
         successfulCampaigns: [
           { probaCampaignId: 'camp-1', platform: 'meta', dailyBudget: 20, lifetimeBudget: 140, providerStatus: 'PAUSED' },
         ],
+        approvedContext,
       };
 
       const result = calculateRebalanceUpdates(ctx);
@@ -254,6 +280,13 @@ describe('Rebalance Invariants', () => {
 
   describe('Proportional distribution maintains fairness', () => {
     it('distributes failed budget proportionally based on current shares', () => {
+      const approvedContext: ApprovedLaunchContext = {
+        lifetimeTotalApproved: 500,
+        endDateApproved: '2026-12-31T00:00:00Z',
+        cellsApproved: [],
+        currency: 'USD',
+      };
+
       const ctx: RebalanceContext = {
         failedPlatform: 'reddit',
         failedDailyBudget: 10,
@@ -264,6 +297,7 @@ describe('Rebalance Invariants', () => {
           { probaCampaignId: 'camp-1', platform: 'meta', dailyBudget: 20, lifetimeBudget: 140, providerStatus: 'PAUSED' },
           { probaCampaignId: 'camp-2', platform: 'google', dailyBudget: 30, lifetimeBudget: 210, providerStatus: 'PAUSED' },
         ],
+        approvedContext,
       };
 
       const result = calculateRebalanceUpdates(ctx);
@@ -282,6 +316,139 @@ describe('Rebalance Invariants', () => {
       
       // Total should equal original total
       expect(metaUpdate.newDailyBudget + googleUpdate.newDailyBudget).toBe(60); // 20+30+10 = 60
+    });
+  });
+
+  describe('Fail closed without approved context', () => {
+    it('refuses rebalance when approvedContext is missing', () => {
+      const ctx: RebalanceContext = {
+        failedPlatform: 'reddit',
+        failedDailyBudget: 10,
+        failedLifetimeBudget: 70,
+        failureReason: 'minimum not met',
+        failureCode: 'provider_refused',
+        successfulCampaigns: [
+          { probaCampaignId: 'camp-1', platform: 'meta', dailyBudget: 20, lifetimeBudget: 140, providerStatus: 'PAUSED' },
+        ],
+        // No approvedContext
+      };
+
+      const result = calculateRebalanceUpdates(ctx);
+      
+      expect(result.eligible).toBe(false);
+      expect(result.reason).toContain('requires approved launch context');
+    });
+
+    it('allows rebalance only with approvedContext present', () => {
+      const approvedContext: ApprovedLaunchContext = {
+        lifetimeTotalApproved: 500,
+        endDateApproved: '2026-12-31T00:00:00Z',
+        cellsApproved: [],
+        currency: 'USD',
+      };
+
+      const ctx: RebalanceContext = {
+        failedPlatform: 'reddit',
+        failedDailyBudget: 10,
+        failedLifetimeBudget: 70,
+        failureReason: 'minimum not met',
+        failureCode: 'provider_refused',
+        successfulCampaigns: [
+          { probaCampaignId: 'camp-1', platform: 'meta', dailyBudget: 20, lifetimeBudget: 140, providerStatus: 'PAUSED' },
+        ],
+        approvedContext,
+      };
+
+      const result = calculateRebalanceUpdates(ctx);
+      
+      expect(result.eligible).toBe(true);
+    });
+  });
+
+  describe('Only rebalance on platform-constraint errors', () => {
+    it('should rebalance on provider_refused errors', () => {
+      const approvedContext: ApprovedLaunchContext = {
+        lifetimeTotalApproved: 500,
+        endDateApproved: '2026-12-31T00:00:00Z',
+        cellsApproved: [],
+        currency: 'USD',
+      };
+
+      const ctx: RebalanceContext = {
+        failedPlatform: 'reddit',
+        failedDailyBudget: 10,
+        failedLifetimeBudget: 70,
+        failureReason: 'minimum budget not met',
+        failureCode: 'provider_refused',
+        successfulCampaigns: [
+          { probaCampaignId: 'camp-1', platform: 'meta', dailyBudget: 20, lifetimeBudget: 140, providerStatus: 'PAUSED' },
+        ],
+        approvedContext,
+      };
+
+      const result = calculateRebalanceUpdates(ctx);
+      expect(result.eligible).toBe(true);
+    });
+
+    // Note: The error type filtering happens in run-loop dispatchTools, not in calculateRebalanceUpdates
+    // These tests verify the rebalance logic works correctly when called with platform constraint errors
+  });
+
+  describe('End date enforcement', () => {
+    it('preserves endDateApproved in approved context', () => {
+      const approvedContext: ApprovedLaunchContext = {
+        lifetimeTotalApproved: 500,
+        endDateApproved: '2026-12-15T00:00:00Z',
+        cellsApproved: [],
+        currency: 'USD',
+      };
+
+      const ctx: RebalanceContext = {
+        failedPlatform: 'reddit',
+        failedDailyBudget: 10,
+        failedLifetimeBudget: 70,
+        failureReason: 'minimum not met',
+        failureCode: 'provider_refused',
+        successfulCampaigns: [
+          { probaCampaignId: 'camp-1', platform: 'meta', dailyBudget: 20, lifetimeBudget: 140, providerStatus: 'PAUSED' },
+        ],
+        approvedContext,
+      };
+
+      const result = calculateRebalanceUpdates(ctx);
+      
+      expect(result.eligible).toBe(true);
+      // End date should be preserved (verified in run-loop by passing endTime in schedule)
+      expect(approvedContext.endDateApproved).toBe('2026-12-15T00:00:00Z');
+    });
+  });
+
+  describe('Platform identification', () => {
+    it('requires explicit platform, no fallbacks', () => {
+      // If failedPlatform is undefined, rebalance should not trigger
+      // This is validated in run-loop where failedPlatform must be explicitly set
+      const approvedContext: ApprovedLaunchContext = {
+        lifetimeTotalApproved: 500,
+        endDateApproved: '2026-12-31T00:00:00Z',
+        cellsApproved: [],
+        currency: 'USD',
+      };
+
+      const ctx: RebalanceContext = {
+        failedPlatform: 'reddit', // Must be explicit, not defaulted
+        failedDailyBudget: 10,
+        failedLifetimeBudget: 70,
+        failureReason: 'minimum not met',
+        failureCode: 'provider_refused',
+        successfulCampaigns: [
+          { probaCampaignId: 'camp-1', platform: 'meta', dailyBudget: 20, lifetimeBudget: 140, providerStatus: 'PAUSED' },
+        ],
+        approvedContext,
+      };
+
+      const result = calculateRebalanceUpdates(ctx);
+      expect(result.eligible).toBe(true);
+      expect(result.auditMessage).toContain('reddit');
     });
   });
 

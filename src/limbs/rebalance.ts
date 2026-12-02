@@ -145,19 +145,25 @@ export function calculateRebalanceUpdates(
     };
   });
 
-  // Verify total stays within approved bounds if context exists
-  if (ctx.approvedContext) {
-    const newTotalLifetime = updates.reduce(
-      (sum, u) => sum + (u.newLifetimeBudget ?? u.newDailyBudget * 7), // fallback to 7 days if no lifetime
-      0
-    );
-    
-    if (newTotalLifetime > ctx.approvedContext.lifetimeTotalApproved + 0.01) {
-      return {
-        eligible: false,
-        reason: `Rebalance would exceed approved lifetime total (${newTotalLifetime} > ${ctx.approvedContext.lifetimeTotalApproved})`,
-      };
-    }
+  // Fail closed: rebalance requires approvedContext
+  if (!ctx.approvedContext) {
+    return {
+      eligible: false,
+      reason: 'Rebalance requires approved launch context with recorded bounds',
+    };
+  }
+  
+  // Verify total stays within approved bounds
+  const newTotalLifetime = updates.reduce(
+    (sum, u) => sum + (u.newLifetimeBudget ?? u.newDailyBudget * 7), // fallback to 7 days if no lifetime
+    0
+  );
+  
+  if (newTotalLifetime > ctx.approvedContext.lifetimeTotalApproved + 0.01) {
+    return {
+      eligible: false,
+      reason: `Rebalance would exceed approved lifetime total (${newTotalLifetime} > ${ctx.approvedContext.lifetimeTotalApproved})`,
+    };
   }
 
   const platformsList = updates.map(u => u.platform).join(', ');
