@@ -6,6 +6,7 @@
 
 import { ToolRefusedError } from '../errors.js';
 import type {
+  MemoryKnowledgeReader,
   MemoryKnowledgeWriter,
   PlatformKnowledgeObjective,
   PlatformMinimumKnowledgeEntry,
@@ -252,7 +253,8 @@ export class DomainLimbExecutor implements LimbExecutor {
     private readonly ads: AdsDomainPort,
     private readonly research?: ResearchRuntime,
     private readonly spendCaps: GoalSpendCaps = {},
-    private readonly memoryKnowledgeWriter?: MemoryKnowledgeWriter
+    private readonly memoryKnowledgeWriter?: MemoryKnowledgeWriter,
+    private readonly memoryKnowledgeReader?: MemoryKnowledgeReader
   ) {}
 
   private writePlatformMinimumsBestEffort(
@@ -381,6 +383,31 @@ export class DomainLimbExecutor implements LimbExecutor {
       if (known[platform] !== undefined) {
         return { ok: true, data: known[platform] };
       }
+      
+      // Load cached platform knowledge from memory API if available (server filters by TTL)
+      if (this.memoryKnowledgeReader) {
+        try {
+          const cached = await this.memoryKnowledgeReader.readPlatformMinimums(ctx.workspaceId, [platform], ctx.signal);
+          const existing = (isRecord(ctx.domainState.cachedPlatformKnowledge) 
+            ? ctx.domainState.cachedPlatformKnowledge 
+            : {}) as Record<string, { minDailyBudget: number; currency: string }>;
+          
+          // Merge per platform instead of caching only once
+          for (const entry of cached) {
+            existing[entry.platform] = { 
+              minDailyBudget: entry.minDailyBudget, 
+              currency: entry.currency 
+            };
+          }
+          
+          if (Object.keys(existing).length > 0) {
+            ctx.domainState.cachedPlatformKnowledge = existing;
+          }
+        } catch {
+          // Best-effort: continue without cached knowledge if memory API fails
+        }
+      }
+      
       const out = this.ads.platformMinimums
         ? await this.ads.platformMinimums({ workspaceId: ctx.workspaceId, userId: ctx.userId, ...(ctx.goalId ? { goalId: ctx.goalId } : {}), traceId: ctx.traceId, platform, signal: ctx.signal })
         : ({ ok: false, platform, code: 'ads_unsupported', message: 'The Ads domain cannot report platform minimums' } as const);
@@ -717,6 +744,21 @@ export class DomainLimbExecutor implements LimbExecutor {
         ...(effectiveCaps.dailyCap ? { goalDailyCap: effectiveCaps.dailyCap } : {}),
         signal: ctx.signal,
       });
+      
+      // Persist learned constraints from platform_error to memory platform_knowledge
+      if (result.learnedConstraints && result.learnedConstraints.length > 0) {
+        const entries: PlatformMinimumKnowledgeEntry[] = result.learnedConstraints.map((lc) => ({
+          platform: lc.platform,
+          currency: lc.currency,
+          minDailyBudget: lc.value,
+          source: 'platform_error' as const,
+          observedAt: lc.observedAt,
+          ttlSeconds: 604_800, // 7 days for platform_error constraints
+          workspaceId: ctx.workspaceId,
+        }));
+        this.writePlatformMinimumsBestEffort(entries, ctx.signal);
+      }
+      
       if (result.ok) {
         const campaigns = Array.isArray(ctx.domainState.probaCampaigns)
           ? (ctx.domainState.probaCampaigns as string[])
@@ -751,8 +793,15 @@ export class DomainLimbExecutor implements LimbExecutor {
           ctx.domainState.createdCampaigns = createdList;
           ctx.domainState.createdCampaign = entry;
         }
+        return { ok: true, data: result.data, ...(result.learnedConstraints ? { learnedConstraints: result.learnedConstraints } : {}) };
       }
-      return result.ok ? { ok: true, data: result.data } : { ok: false, code: result.code, message: result.message };
+      return { 
+        ok: false, 
+        code: result.code, 
+        message: result.message,
+        ...(result.details ? { details: result.details } : {}),
+        ...(result.learnedConstraints ? { learnedConstraints: result.learnedConstraints } : {})
+      };
     }
     throw new ToolRefusedError(`no domain adapter for ${call.verb.name}`);
   }

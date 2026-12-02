@@ -10,12 +10,27 @@ export interface PlatformMinimumKnowledgeEntry {
   currency: string;
   minDailyBudget: number;
   objective?: PlatformKnowledgeObjective;
-  source: 'platform_api' | 'research';
+  source: 'platform_api' | 'research' | 'platform_error';
   sourceRef?: string;
   quote?: string;
   asOf?: string;
+  observedAt?: string;
   ttlSeconds: number;
   workspaceId?: string;
+}
+
+export interface CachedPlatformKnowledge {
+  platform: string;
+  currency: string;
+  minDailyBudget: number;
+  objective?: PlatformKnowledgeObjective;
+  source: 'platform_api' | 'research' | 'platform_error';
+  asOf?: string;
+  observedAt?: string;
+}
+
+export interface MemoryKnowledgeReader {
+  readPlatformMinimums(workspaceId: string, platforms: readonly string[], signal?: AbortSignal): Promise<readonly CachedPlatformKnowledge[]>;
 }
 
 export interface MemoryKnowledgeWriter {
@@ -29,7 +44,7 @@ export interface HttpMemoryKnowledgeWriterOptions {
   fetchImpl?: typeof fetch;
 }
 
-export class HttpMemoryKnowledgeWriter implements MemoryKnowledgeWriter {
+export class HttpMemoryKnowledgeClient implements MemoryKnowledgeReader, MemoryKnowledgeWriter {
   private readonly baseUrl: string;
   private readonly token: string;
   private readonly timeoutMs: number;
@@ -42,6 +57,64 @@ export class HttpMemoryKnowledgeWriter implements MemoryKnowledgeWriter {
     this.token = (opts.token ?? '').trim();
     this.timeoutMs = opts.timeoutMs ?? 5_000;
     this.fetchImpl = opts.fetchImpl ?? fetch;
+  }
+
+  async readPlatformMinimums(workspaceId: string, platforms: readonly string[], signal?: AbortSignal): Promise<readonly CachedPlatformKnowledge[]> {
+    if (!this.baseUrl || platforms.length === 0) return [];
+    
+    const results: CachedPlatformKnowledge[] = [];
+    
+    // Query each platform separately since the API filters by platform
+    await Promise.allSettled(
+      platforms.map(async (platform) => {
+        try {
+          const params = new URLSearchParams({ platform, workspaceId });
+          const url = `${this.baseUrl}/v1/knowledge/platforms?${params}`;
+          const headers: Record<string, string> = { 'Accept': 'application/json' };
+          if (this.token) {
+            headers.Authorization = `Bearer ${this.token}`;
+          }
+          
+          const timeoutSignal = AbortSignal.timeout(this.timeoutMs);
+          const reqSignal = signal ? AbortSignal.any([signal, timeoutSignal]) : timeoutSignal;
+          const res = await this.fetchImpl(url, {
+            method: 'GET',
+            headers,
+            signal: reqSignal,
+          });
+          
+          if (res.ok) {
+            const data = await res.json() as { entries?: unknown[] };
+            if (data && Array.isArray(data.entries)) {
+              for (const entry of data.entries) {
+                if (entry && typeof entry === 'object' && entry !== null) {
+                  const e = entry as Record<string, unknown>;
+                  if (
+                    typeof e.platform === 'string' &&
+                    typeof e.minDailyBudget === 'number' &&
+                    typeof e.currency === 'string'
+                  ) {
+                    results.push({
+                      platform: e.platform,
+                      currency: e.currency,
+                      minDailyBudget: e.minDailyBudget,
+                      objective: typeof e.objective === 'string' ? e.objective as PlatformKnowledgeObjective : undefined,
+                      source: (e.source === 'platform_api' || e.source === 'research' || e.source === 'platform_error') ? e.source : 'platform_api',
+                      asOf: typeof e.asOf === 'string' ? e.asOf : undefined,
+                      observedAt: typeof e.observedAt === 'string' ? e.observedAt : undefined,
+                    });
+                  }
+                }
+              }
+            }
+          }
+        } catch {
+          // Best-effort: skip platforms that fail to load
+        }
+      })
+    );
+    
+    return results;
   }
 
   async writePlatformMinimums(entries: readonly PlatformMinimumKnowledgeEntry[], signal?: AbortSignal): Promise<void> {
@@ -71,3 +144,6 @@ export class HttpMemoryKnowledgeWriter implements MemoryKnowledgeWriter {
     );
   }
 }
+
+// Legacy export for backward compatibility
+export class HttpMemoryKnowledgeWriter extends HttpMemoryKnowledgeClient {}

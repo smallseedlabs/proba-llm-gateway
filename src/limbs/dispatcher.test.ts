@@ -184,6 +184,135 @@ describe('DomainLimbExecutor goalSpendCaps & create defaults', () => {
   });
 });
 
+describe('DomainLimbExecutor learned constraints', () => {
+  it('passes through learnedConstraints and details from successful create_campaign with platform_error', async () => {
+    const learnedConstraints = [{
+      platform: 'reddit',
+      field: 'dailyBudget',
+      value: 10,
+      currency: 'USD',
+      source: 'platform_error' as const,
+      observedAt: '2026-12-02T10:00:00Z',
+    }];
+    const adsExecute = vi.fn().mockResolvedValue({
+      ok: true,
+      data: { probaCampaignId: 'camp-5', mappings: [] },
+      learnedConstraints,
+    });
+    const writePlatformMinimums = vi.fn().mockResolvedValue(undefined);
+    const memoryKnowledgeWriter: MemoryKnowledgeWriter = { writePlatformMinimums };
+    const executor = new DomainLimbExecutor(
+      { execute: adsExecute } as never,
+      await acceptedResearchRuntime(),
+      {},
+      memoryKnowledgeWriter
+    );
+    const createVerb = verbByName('ads.create_campaign')!;
+
+    const res = await executor.execute(
+      {
+        callId: 'c5',
+        verb: createVerb,
+        args: { name: 'Test', landingPageUrl: TEST_LANDING_URL, dailyBudget: 5, currency: 'USD', platform: 'reddit' },
+        idempotencyKey: 'k5',
+      },
+      {
+        workspaceId: 'seedbed',
+        userId: TEST_USER_ID,
+        goalId: TEST_GOAL_ID,
+        threadId: TEST_THREAD_ID,
+        traceId: 'trace-5',
+        signal: new AbortController().signal,
+        approval: { status: 'granted', resume: { askId: 'a5', choice: 'approve' } },
+        domainState: {},
+      }
+    );
+
+    expect(res.ok).toBe(true);
+    expect(res.learnedConstraints).toEqual(learnedConstraints);
+    expect(writePlatformMinimums).toHaveBeenCalledWith(
+      [
+        expect.objectContaining({
+          platform: 'reddit',
+          currency: 'USD',
+          minDailyBudget: 10,
+          source: 'platform_error',
+          observedAt: '2026-12-02T10:00:00Z',
+          ttlSeconds: 604_800,
+          workspaceId: 'seedbed',
+        }),
+      ],
+      expect.any(AbortSignal)
+    );
+  });
+
+  it('passes through learnedConstraints and details from failed create_campaign', async () => {
+    const learnedConstraints = [{
+      platform: 'reddit',
+      field: 'dailyBudget',
+      value: 100,
+      currency: 'USD',
+      source: 'platform_error' as const,
+      observedAt: '2026-12-02T10:00:00Z',
+    }];
+    const adsExecute = vi.fn().mockResolvedValue({
+      ok: false,
+      code: 'provider_refused',
+      message: 'goal_value must be at least $100',
+      details: { parsedMinimumDaily: 100, currency: 'USD' },
+      learnedConstraints,
+    });
+    const writePlatformMinimums = vi.fn().mockResolvedValue(undefined);
+    const memoryKnowledgeWriter: MemoryKnowledgeWriter = { writePlatformMinimums };
+    const executor = new DomainLimbExecutor(
+      { execute: adsExecute } as never,
+      await acceptedResearchRuntime(),
+      {},
+      memoryKnowledgeWriter
+    );
+    const createVerb = verbByName('ads.create_campaign')!;
+
+    const res = await executor.execute(
+      {
+        callId: 'c6',
+        verb: createVerb,
+        args: { name: 'Test', landingPageUrl: TEST_LANDING_URL, dailyBudget: 5, currency: 'USD', platform: 'reddit' },
+        idempotencyKey: 'k6',
+      },
+      {
+        workspaceId: 'seedbed',
+        userId: TEST_USER_ID,
+        goalId: TEST_GOAL_ID,
+        threadId: TEST_THREAD_ID,
+        traceId: 'trace-6',
+        signal: new AbortController().signal,
+        approval: { status: 'granted', resume: { askId: 'a6', choice: 'approve' } },
+        domainState: {},
+      }
+    );
+
+    expect(res.ok).toBe(false);
+    if (!res.ok) {
+      expect(res.details).toEqual({ parsedMinimumDaily: 100, currency: 'USD' });
+      expect(res.learnedConstraints).toEqual(learnedConstraints);
+    }
+    expect(writePlatformMinimums).toHaveBeenCalledWith(
+      [
+        expect.objectContaining({
+          platform: 'reddit',
+          currency: 'USD',
+          minDailyBudget: 100,
+          source: 'platform_error',
+          observedAt: '2026-12-02T10:00:00Z',
+          ttlSeconds: 604_800,
+          workspaceId: 'seedbed',
+        }),
+      ],
+      expect.any(AbortSignal)
+    );
+  });
+});
+
 describe('DomainLimbExecutor platform minimums knowledge write-back', () => {
   it('triggers best-effort write-back on ads.platform_minimums when memoryKnowledgeWriter is provided', async () => {
     const writePlatformMinimums = vi.fn().mockResolvedValue(undefined);
