@@ -171,10 +171,16 @@ export interface AuditConfig {
 }
 
 export interface LearningConfig {
-  /** Enable periodic autonomous learning runs. Default: on (except in tests). */
+  /** Enable need-driven learning runs. Default: on (except in tests). */
   enabled: boolean;
-  /** Schedule interval in milliseconds. Default: 86_400_000 (daily). */
+  /** Check interval in milliseconds (how often to check for pending needs). Default: 1_800_000 (30 min). */
+  checkIntervalMs: number;
+  /** Fallback schedule interval in milliseconds (general sweep if no recent run). Default: 86_400_000 (daily). */
   scheduleMs: number;
+  /** Max learning runs per day (need-driven + fallback). Default: 4. */
+  maxRunsPerDay: number;
+  /** Max total USD cost across all learning runs per day. Default: 5.0. */
+  maxDailyCostUsd: number;
   /** Max web.read calls per learning run. Default: 6. */
   maxWebReads: number;
   /** Max creative.save_learning calls per learning run. Default: 5. */
@@ -185,8 +191,6 @@ export interface LearningConfig {
   allowedSources: readonly string[];
   /** Path to learning-examples.json (training data showing HOW to learn). */
   examplesFile: string;
-  /** Path to persist learning state (lastRunAt, runningRunId) for schedule survival. */
-  stateFile: string;
 }
 
 export interface GatewayServiceConfig {

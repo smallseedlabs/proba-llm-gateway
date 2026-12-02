@@ -88,13 +88,15 @@ export function testConfig(overrides: Partial<GatewayServiceConfig> = {}): Gatew
     runStoreDir: '',
     learning: {
       enabled: false,
+      checkIntervalMs: 1_800_000,
       scheduleMs: 86_400_000,
+      maxRunsPerDay: 4,
+      maxDailyCostUsd: 5.0,
       maxWebReads: 6,
       maxSaves: 5,
       maxCostUsd: 2.0,
       allowedSources: [],
       examplesFile: 'config/learning-examples.json',
-      stateFile: '',
     },
     ...overrides,
   };

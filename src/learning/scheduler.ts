@@ -1,28 +1,29 @@
 /**
- * Autonomous learning scheduler. Runs periodically (default: daily) to let
- * the Brain learn from platform analytics, industry news, and competitor moves.
+ * Need-driven learning scheduler. Runs when the brain flags learning needs,
+ * not on a fixed schedule. Daily schedule is only the fallback.
  * 
- * The Brain supervises its own learning, guided by training examples that show
- * HOW to learn (not WHAT to learn). Code enforces only safety constraints:
- * budgets, allowed verbs, source allowlist, no spend.
- * 
- * Schedule survives redeploys by persisting lastRunAt.
+ * Check interval (default 30min): if pending needs exist and limits allow,
+ * start a learning run. Fallback: if no run within scheduleMs, do general sweep.
  */
 
 import { readFileSync } from 'node:fs';
 import type { Clock } from '../ports/clock.js';
 import type { Logger } from '../logger.js';
 import { LearningStatePersistence, type LearningState } from './persistence.js';
+import { deduplicateNeeds, getPendingNeeds, type LearningNeed } from './needs.js';
 
 export interface LearningSchedulerConfig {
   enabled: boolean;
+  checkIntervalMs: number;
   scheduleMs: number;
+  maxRunsPerDay: number;
+  maxDailyCostUsd: number;
   maxWebReads: number;
   maxSaves: number;
   maxCostUsd: number;
   allowedSources: readonly string[];
   examplesFile: string;
-  stateFile: string;
+  runStoreDir: string;
 }
 
 export interface LearningExamples {
@@ -31,8 +32,6 @@ export interface LearningExamples {
   examples: readonly unknown[];
   guidingPrinciples: readonly string[];
 }
-
-const STARTUP_DELAY_MS = 60_000;
 
 export class LearningScheduler {
   private timer?: NodeJS.Timeout;
@@ -44,9 +43,9 @@ export class LearningScheduler {
     private readonly config: LearningSchedulerConfig,
     private readonly clock: Clock,
     private readonly logger: Logger,
-    private readonly onLearningRun: () => Promise<string>
+    private readonly onLearningRun: (needs: LearningNeed[]) => Promise<string>
   ) {
-    this.persistence = new LearningStatePersistence(config.stateFile);
+    this.persistence = new LearningStatePersistence(config.runStoreDir, logger);
     this.state = this.persistence.read();
   }
 
@@ -57,22 +56,14 @@ export class LearningScheduler {
     }
 
     this.loadExamples();
-    
-    const now = this.clock.now().getTime();
-    const lastRun = this.state.lastRunAt ? new Date(this.state.lastRunAt).getTime() : 0;
-    const elapsed = now - lastRun;
-    
-    if (elapsed >= this.config.scheduleMs) {
-      this.logger.info({ elapsedMs: elapsed, scheduleMs: this.config.scheduleMs }, 'Learning run overdue, scheduling after startup delay');
-      this.timer = setTimeout(() => void this.runLearning(), STARTUP_DELAY_MS);
-    } else {
-      const remainder = this.config.scheduleMs - elapsed;
-      this.logger.info({ remainderMs: remainder }, 'Learning run scheduled');
-      this.timer = setTimeout(() => void this.runLearning(), remainder);
-    }
+    this.scheduleNext();
     
     this.logger.info(
-      { scheduleMs: this.config.scheduleMs, maxWebReads: this.config.maxWebReads, maxSaves: this.config.maxSaves },
+      { 
+        checkIntervalMs: this.config.checkIntervalMs,
+        maxRunsPerDay: this.config.maxRunsPerDay,
+        maxDailyCostUsd: this.config.maxDailyCostUsd,
+      },
       'Learning scheduler started'
     );
   }
@@ -93,11 +84,36 @@ export class LearningScheduler {
     return this.state.runningRunId !== null;
   }
 
+  recordNeed(need: Omit<LearningNeed, 'id' | 'createdAt'>): void {
+    const dedupedNeed = deduplicateNeeds(this.state.needs, need);
+    if (dedupedNeed) {
+      this.state.needs.push(dedupedNeed);
+      this.persistence.write(this.state);
+      this.logger.info({ needId: dedupedNeed.id, topic: dedupedNeed.topic }, 'Learning need recorded');
+    }
+  }
+
+  resolveNeed(id: string, outcome: 'learned' | 'dismissed', note?: string): void {
+    const need = this.state.needs.find(n => n.id === id);
+    if (need && !need.resolvedAt) {
+      need.resolvedAt = this.clock.isoNow();
+      need.outcome = outcome;
+      need.note = note;
+      this.persistence.write(this.state);
+      this.logger.info({ needId: id, outcome }, 'Learning need resolved');
+    }
+  }
+
+  getNeeds(): LearningNeed[] {
+    return [...this.state.needs];
+  }
+
   async triggerManual(): Promise<string> {
     if (this.isRunning()) {
       throw new Error('Learning run already in progress');
     }
-    return await this.runLearning();
+    const pending = getPendingNeeds(this.state.needs);
+    return await this.runLearning(pending, 'manual');
   }
 
   private loadExamples(): void {
@@ -116,29 +132,85 @@ export class LearningScheduler {
 
   private scheduleNext(): void {
     if (!this.config.enabled) return;
-    this.timer = setTimeout(() => void this.runLearning(), this.config.scheduleMs);
+    this.timer = setTimeout(() => void this.checkAndRun(), this.config.checkIntervalMs);
   }
 
-  private async runLearning(): Promise<string> {
+  private async checkAndRun(): Promise<void> {
     try {
-      this.logger.info('Starting autonomous learning run');
-      const runId = await this.onLearningRun();
+      const now = this.clock.now().getTime();
+      const today = this.clock.now().toISOString().split('T')[0];
+      
+      // Check daily limits
+      const todayStats = this.state.dailyStats.find(s => s.date === today);
+      const runsToday = todayStats?.runsStarted ?? 0;
+      const costToday = todayStats?.costUsed ?? 0;
+      
+      if (runsToday >= this.config.maxRunsPerDay) {
+        this.logger.info({ runsToday, max: this.config.maxRunsPerDay }, 'Daily run limit reached');
+        this.scheduleNext();
+        return;
+      }
+      
+      if (costToday >= this.config.maxDailyCostUsd) {
+        this.logger.info({ costToday, max: this.config.maxDailyCostUsd }, 'Daily cost limit reached');
+        this.scheduleNext();
+        return;
+      }
+      
+      const pending = getPendingNeeds(this.state.needs);
+      
+      // Need-driven: run if needs exist
+      if (pending.length > 0) {
+        this.logger.info({ pendingCount: pending.length }, 'Starting need-driven learning run');
+        await this.runLearning(pending, 'needs');
+        this.scheduleNext();
+        return;
+      }
+      
+      // Fallback: general sweep if overdue
+      const lastRun = this.state.lastRunAt ? new Date(this.state.lastRunAt).getTime() : 0;
+      const elapsed = now - lastRun;
+      
+      if (elapsed >= this.config.scheduleMs) {
+        this.logger.info({ elapsedMs: elapsed }, 'Starting fallback general sweep (no recent learning)');
+        await this.runLearning([], 'fallback');
+      }
+    } catch (err) {
+      this.logger.error({ err }, 'Learning check failed');
+    } finally {
+      this.scheduleNext();
+    }
+  }
+
+  private async runLearning(needs: LearningNeed[], trigger: 'needs' | 'fallback' | 'manual'): Promise<string> {
+    try {
+      this.logger.info({ needsCount: needs.length, trigger }, 'Starting learning run');
+      const runId = await this.onLearningRun(needs);
       this.state.runningRunId = runId;
       this.persistence.write(this.state);
+      
+      // Update daily stats
+      const today = this.clock.now().toISOString().split('T')[0];
+      let todayStats = this.state.dailyStats.find(s => s.date === today);
+      if (!todayStats) {
+        todayStats = { date: today, runsStarted: 0, costUsed: 0 };
+        this.state.dailyStats.push(todayStats);
+        // Keep only last 7 days
+        this.state.dailyStats = this.state.dailyStats.slice(-7);
+      }
+      todayStats.runsStarted += 1;
       
       this.state.lastRunAt = this.clock.isoNow();
       this.state.runningRunId = null;
       this.persistence.write(this.state);
       
-      this.logger.info({ runId }, 'Autonomous learning run completed');
+      this.logger.info({ runId, trigger }, 'Learning run completed');
       return runId;
     } catch (err) {
-      this.logger.error({ err }, 'Autonomous learning run failed');
+      this.logger.error({ err, trigger }, 'Learning run failed');
       this.state.runningRunId = null;
       this.persistence.write(this.state);
       throw err;
-    } finally {
-      this.scheduleNext();
     }
   }
 }

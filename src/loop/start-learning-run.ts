@@ -8,12 +8,14 @@ import type { LoopCoordinator } from './coordinator.js';
 import type { HubRunRequest } from '../types/run.js';
 import type { LearningRunConstraints } from './learning-flow.js';
 import type { LearningExamples } from '../learning/scheduler.js';
+import type { LearningNeed } from '../learning/needs.js';
 import type { GatewayServiceConfig } from '../types/config.js';
 
 export async function startLearningRun(
   coordinator: LoopCoordinator,
   config: GatewayServiceConfig,
-  examples: LearningExamples | undefined
+  examples: LearningExamples | undefined,
+  needs: LearningNeed[]
 ): Promise<string> {
   const traceId = randomUUID();
   const stepId = `learning-${Date.now()}`;
@@ -38,8 +40,10 @@ export async function startLearningRun(
       clientMsgId: randomUUID(),
       type: 'send_message',
       payload: {
-        text: 'Autonomous learning run',
-        learning: { examples, constraints },
+        text: needs.length > 0 
+          ? `Need-driven learning: ${needs.length} pending needs`
+          : 'General learning sweep',
+        learning: { examples, constraints, needs },
       },
       sentAt: new Date().toISOString(),
     },

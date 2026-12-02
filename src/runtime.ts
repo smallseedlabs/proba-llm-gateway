@@ -286,12 +286,15 @@ export async function createRuntime(config: GatewayServiceConfig, overrides: Run
     const { startLearningRun } = await import('./loop/start-learning-run.js');
     
     learningScheduler = new LearningScheduler(
-      config.learning,
+      {
+        ...config.learning,
+        runStoreDir: config.runStoreDir,
+      },
       clock,
       logger,
-      async () => {
+      async (needs) => {
         const examples = learningScheduler?.getExamples();
-        return await startLearningRun(coordinator, config, examples);
+        return await startLearningRun(coordinator, config, examples, needs);
       }
     );
   }
