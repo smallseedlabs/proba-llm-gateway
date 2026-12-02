@@ -221,7 +221,7 @@ export class LoopCoordinator {
         usage: emptyUsageTotals(),
         llmTurns: [],
         toolTurns: [],
-        domainState: {},
+        domainState: (request.stepType === "autonomous_learning" && request.command.payload && typeof request.command.payload === "object" && (request.command.payload as Record<string,unknown>).learning && typeof (request.command.payload as Record<string,unknown>).learning === "object" && ((request.command.payload as Record<string,unknown>).learning as Record<string,unknown>).constraints) ? { learningConstraints: ((request.command.payload as Record<string,unknown>).learning as Record<string,unknown>).constraints } : {},
         events: [
           gatewayAuditEvent(request, {
             action: 'command.accepted',

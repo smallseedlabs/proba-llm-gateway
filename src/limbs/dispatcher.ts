@@ -20,6 +20,8 @@ import { normalizeLandingPageUrl } from '../research/input.js';
 import { executeWebSearch } from '../research/web-search.js';
 import { executeWebRead, type ReadPage } from '../research/web-read.js';
 import { executeFxRate } from '../research/fx-rate.js';
+import { enforceLearningVerb, enforceLearningSource, enforceLearningBudget, updateLearningBudget } from '../loop/learning-enforcement.js';
+import type { LearningRunConstraints } from '../loop/learning-flow.js';
 import { fetchHubGoalCostTotal, listHubAssets, recordHubPaidAction, saveHubAsset } from '../media/asset-store.js';
 import { fetchWikimediaStock, generateCreativeMedia, type MediaAspectRatio, type MediaKind, type MediaQuality, type MediaSource } from '../media/provider.js';
 import type { ResearchArtifact } from '../types/research.js';
@@ -273,9 +275,11 @@ export class DomainLimbExecutor implements LimbExecutor {
   }
 
   async execute(call: LimbCall, ctx: LimbExecutionContext): Promise<LimbResult> {
-    // Learning run enforcement: check verb allowlist
+    // Learning run enforcement: check verb allowlist (fail-closed)
     if (ctx.stepType === 'autonomous_learning') {
-      const { enforceLearningVerb } = await import('../loop/learning-enforcement.js');
+      if (!isRecord(ctx.domainState.learningConstraints)) {
+        throw new ToolRefusedError('Learning constraints missing; refusing all tools in learning run (fail-closed)');
+      }
       enforceLearningVerb(call.verb.name);
     }
     
@@ -307,10 +311,12 @@ export class DomainLimbExecutor implements LimbExecutor {
         return { ok: true, data: { saved: false, note: 'Memory service not configured; learning not saved' } };
       }
       
-      // Learning run enforcement: check budget
-      if (ctx.stepType === 'autonomous_learning' && isRecord(ctx.domainState.learningConstraints)) {
-        const { enforceLearningBudget, updateLearningBudget } = await import('../loop/learning-enforcement.js');
-        const constraints = ctx.domainState.learningConstraints as unknown as import('../loop/learning-flow.js').LearningRunConstraints;
+      // Learning run enforcement: check budget (fail-closed)
+      if (ctx.stepType === 'autonomous_learning') {
+        if (!isRecord(ctx.domainState.learningConstraints)) {
+          throw new ToolRefusedError('Learning constraints missing; refusing creative.save_learning in learning run (fail-closed)');
+        }
+        const constraints = ctx.domainState.learningConstraints as unknown as LearningRunConstraints;
         enforceLearningBudget('creative.save_learning', constraints);
         ctx.domainState.learningConstraints = updateLearningBudget(constraints, 'creative.save_learning');
       }
@@ -436,10 +442,12 @@ export class DomainLimbExecutor implements LimbExecutor {
     if (call.verb.name === 'web.read') {
       const url = typeof call.args.url === 'string' ? call.args.url : '';
       
-      // Learning run enforcement: check source allowlist and budget
-      if (ctx.stepType === 'autonomous_learning' && isRecord(ctx.domainState.learningConstraints)) {
-        const { enforceLearningSource, enforceLearningBudget, updateLearningBudget } = await import('../loop/learning-enforcement.js');
-        const constraints = ctx.domainState.learningConstraints as unknown as import('../loop/learning-flow.js').LearningRunConstraints;
+      // Learning run enforcement: check source allowlist and budget (fail-closed)
+      if (ctx.stepType === 'autonomous_learning') {
+        if (!isRecord(ctx.domainState.learningConstraints)) {
+          throw new ToolRefusedError('Learning constraints missing; refusing web.read in learning run (fail-closed)');
+        }
+        const constraints = ctx.domainState.learningConstraints as unknown as LearningRunConstraints;
         enforceLearningSource(url, constraints);
         enforceLearningBudget('web.read', constraints);
         ctx.domainState.learningConstraints = updateLearningBudget(constraints, 'web.read');
