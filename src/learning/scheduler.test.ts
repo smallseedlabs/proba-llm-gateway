@@ -5,7 +5,7 @@ import { createLogger } from '../logger.js';
 
 describe('LearningScheduler', () => {
   it('does not start when disabled', () => {
-    const onRun = vi.fn().mockResolvedValue(undefined);
+    const onRun = vi.fn().mockResolvedValue('run-id');
     const scheduler = new LearningScheduler(
       {
         enabled: false,
@@ -15,6 +15,7 @@ describe('LearningScheduler', () => {
         maxCostUsd: 2.0,
         allowedSources: [],
         examplesFile: 'config/learning-examples.json',
+        stateFile: '',
       },
       new SystemClock(),
       createLogger('silent'),
@@ -27,7 +28,7 @@ describe('LearningScheduler', () => {
   });
 
   it('loads examples file on start', () => {
-    const onRun = vi.fn().mockResolvedValue(undefined);
+    const onRun = vi.fn().mockResolvedValue('run-id');
     const scheduler = new LearningScheduler(
       {
         enabled: true,
@@ -37,6 +38,7 @@ describe('LearningScheduler', () => {
         maxCostUsd: 2.0,
         allowedSources: [],
         examplesFile: 'config/learning-examples.json',
+        stateFile: '',
       },
       new SystemClock(),
       createLogger('silent'),
