@@ -21,10 +21,16 @@ async function main(): Promise<void> {
     audit: runtime.audit,
     clock: runtime.clock,
     logger: runtime.logger,
+    learningScheduler: runtime.learningScheduler,
     ready: () => runtime.ready(),
   });
 
   await runtime.coordinator.relayPending();
+  
+  // Start learning scheduler after relay
+  if (runtime.learningScheduler) {
+    runtime.learningScheduler.start();
+  }
 
   const started = getAuditActionInfo('system.started');
   await runtime.audit.publish(
@@ -71,6 +77,9 @@ async function main(): Promise<void> {
       await runtime.coordinator.relayPending();
     } catch {
       // outbox remains on disk for the next process
+    }
+    if (runtime.learningScheduler) {
+      runtime.learningScheduler.stop();
     }
     await app.close();
     await runtime.close();
