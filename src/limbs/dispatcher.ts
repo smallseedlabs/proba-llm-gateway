@@ -22,6 +22,7 @@ import { executeWebRead, type ReadPage } from '../research/web-read.js';
 import { executeFxRate } from '../research/fx-rate.js';
 import { enforceLearningVerb, enforceLearningSource, enforceLearningBudget, updateLearningBudget } from '../loop/learning-enforcement.js';
 import type { LearningRunConstraints } from '../loop/learning-flow.js';
+import type { LearningNeedsPort } from '../learning/needs-port.js';
 import { fetchHubGoalCostTotal, listHubAssets, recordHubPaidAction, saveHubAsset } from '../media/asset-store.js';
 import { fetchWikimediaStock, generateCreativeMedia, type MediaAspectRatio, type MediaKind, type MediaQuality, type MediaSource } from '../media/provider.js';
 import type { ResearchArtifact } from '../types/research.js';
@@ -252,14 +253,23 @@ export class DomainLimbExecutor implements LimbExecutor {
   private readonly goalCostLedger = new GoalCostLedger();
   private readonly creativeLearningsByRun = new Map<string, number>();
   private readonly learningNeedsByRun = new Map<string, number>();
+  private learningNeeds?: LearningNeedsPort;
 
   constructor(
     private readonly ads: AdsDomainPort,
     private readonly research?: ResearchRuntime,
     private readonly spendCaps: GoalSpendCaps = {},
     private readonly memoryKnowledgeWriter?: MemoryKnowledgeWriter,
-    private readonly memoryKnowledgeReader?: MemoryKnowledgeReader
-  ) {}
+    private readonly memoryKnowledgeReader?: MemoryKnowledgeReader,
+    learningNeeds?: LearningNeedsPort
+  ) {
+    this.learningNeeds = learningNeeds;
+  }
+
+  /** Inject learning needs store after construction (runtime creates scheduler after tools). */
+  setLearningNeeds(port: LearningNeedsPort): void {
+    this.learningNeeds = port;
+  }
 
   private writePlatformMinimumsBestEffort(
     entries: readonly PlatformMinimumKnowledgeEntry[],
@@ -291,6 +301,9 @@ export class DomainLimbExecutor implements LimbExecutor {
       return attachUserPage(call, ctx);
     }
     if (call.verb.name === 'brain.flag_learning_need') {
+      if (!this.learningNeeds) {
+        return { ok: false, code: 'learning_unavailable', message: 'Learning needs store not configured' };
+      }
       const count = this.learningNeedsByRun.get(ctx.traceId) ?? 0;
       if (count >= 2) {
         return { ok: false, code: 'rate_limit', message: 'brain.flag_learning_need is limited to 2 per run' };
@@ -300,19 +313,41 @@ export class DomainLimbExecutor implements LimbExecutor {
       if (!topic || !why) {
         return { ok: false, code: 'invalid_arguments', message: 'topic and why are required' };
       }
-      this.learningNeedsByRun.set(ctx.traceId, count + 1);
-      // Note: actual recording happens via learningScheduler.recordNeed() - return success for now
-      return { ok: true, data: { recorded: true, topic, why } };
+      const evidence = typeof call.args.evidence === 'string' && call.args.evidence.trim() ? call.args.evidence.trim() : undefined;
+      const platform = typeof call.args.platform === 'string' && call.args.platform.trim() ? call.args.platform.trim() : undefined;
+      const result = this.learningNeeds.recordNeed({
+        topic,
+        why,
+        source: 'brain',
+        ...(evidence ? { evidence } : {}),
+        ...(platform ? { platform } : {}),
+      });
+      if (result.recorded) {
+        this.learningNeedsByRun.set(ctx.traceId, count + 1);
+      }
+      return {
+        ok: true,
+        data: {
+          recorded: result.recorded,
+          deduped: result.deduped === true,
+          ...(result.id ? { id: result.id } : {}),
+          topic,
+          why,
+        },
+      };
     }
     if (call.verb.name === 'brain.resolve_learning_need') {
+      if (!this.learningNeeds) {
+        return { ok: false, code: 'learning_unavailable', message: 'Learning needs store not configured' };
+      }
       const id = typeof call.args.id === 'string' ? call.args.id.trim() : '';
       const outcome = typeof call.args.outcome === 'string' ? call.args.outcome : '';
       if (!id || (outcome !== 'learned' && outcome !== 'dismissed')) {
         return { ok: false, code: 'invalid_arguments', message: 'id and outcome (learned|dismissed) are required' };
       }
       const note = typeof call.args.note === 'string' ? call.args.note.trim() : undefined;
-      // Note: actual resolution happens via learningScheduler.resolveNeed() - return success for now
-      return { ok: true, data: { resolved: true, id, outcome, note } };
+      const resolved = this.learningNeeds.resolveNeed(id, outcome as 'learned' | 'dismissed', note);
+      return { ok: true, data: { resolved, id, outcome, note } };
     }
     if (call.verb.name === 'creative.search_cases') {
       if (!this.memoryKnowledgeReader) {

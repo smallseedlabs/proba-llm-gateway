@@ -95,7 +95,7 @@ function autonomousBriefSection(request: HubRunRequest | undefined): string {
 export function runBriefText(request: HubRunRequest | undefined, facts: RunBriefFacts): string {
   // Learning runs use a separate brief format
   if (request?.stepType === 'autonomous_learning' && facts.learning) {
-    return formatLearningBrief(facts.learning.examples, facts.learning.constraints);
+    return formatLearningBrief(facts.learning.examples, facts.learning.constraints, facts.learning.needs ?? []);
   }
   
   const url = normalizeLandingPageUrl(request?.userSuppliedInput?.landingPageUrl);

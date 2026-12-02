@@ -11,6 +11,7 @@ import type { Clock } from '../ports/clock.js';
 import type { Logger } from '../logger.js';
 import { LearningStatePersistence, type LearningState } from './persistence.js';
 import { deduplicateNeeds, getPendingNeeds, type LearningNeed } from './needs.js';
+import type { LearningNeedRecordResult, LearningNeedsPort } from './needs-port.js';
 
 export interface LearningSchedulerConfig {
   enabled: boolean;
@@ -33,7 +34,7 @@ export interface LearningExamples {
   guidingPrinciples: readonly string[];
 }
 
-export class LearningScheduler {
+export class LearningScheduler implements LearningNeedsPort {
   private timer?: NodeJS.Timeout;
   private examples?: LearningExamples;
   private readonly persistence: LearningStatePersistence;
@@ -84,16 +85,18 @@ export class LearningScheduler {
     return this.state.runningRunId !== null;
   }
 
-  recordNeed(need: Omit<LearningNeed, 'id' | 'createdAt'>): void {
+  recordNeed(need: Omit<LearningNeed, 'id' | 'createdAt'>): LearningNeedRecordResult {
     const dedupedNeed = deduplicateNeeds(this.state.needs, need);
-    if (dedupedNeed) {
-      this.state.needs.push(dedupedNeed);
-      this.persistence.write(this.state);
-      this.logger.info({ needId: dedupedNeed.id, topic: dedupedNeed.topic }, 'Learning need recorded');
+    if (!dedupedNeed) {
+      return { recorded: false, deduped: true };
     }
+    this.state.needs.push(dedupedNeed);
+    this.persistence.write(this.state);
+    this.logger.info({ needId: dedupedNeed.id, topic: dedupedNeed.topic }, 'Learning need recorded');
+    return { recorded: true, id: dedupedNeed.id };
   }
 
-  resolveNeed(id: string, outcome: 'learned' | 'dismissed', note?: string): void {
+  resolveNeed(id: string, outcome: 'learned' | 'dismissed', note?: string): boolean {
     const need = this.state.needs.find(n => n.id === id);
     if (need && !need.resolvedAt) {
       need.resolvedAt = this.clock.isoNow();
@@ -101,7 +104,14 @@ export class LearningScheduler {
       need.note = note;
       this.persistence.write(this.state);
       this.logger.info({ needId: id, outcome }, 'Learning need resolved');
+      return true;
     }
+    return false;
+  }
+
+  /** Run one check immediately (tests / admin). */
+  async checkNow(): Promise<void> {
+    await this.checkAndRun(false);
   }
 
   getNeeds(): LearningNeed[] {
@@ -135,7 +145,7 @@ export class LearningScheduler {
     this.timer = setTimeout(() => void this.checkAndRun(), this.config.checkIntervalMs);
   }
 
-  private async checkAndRun(): Promise<void> {
+  private async checkAndRun(reschedule = true): Promise<void> {
     try {
       const now = this.clock.now().getTime();
       const today = this.clock.now().toISOString().split('T')[0];
@@ -147,13 +157,11 @@ export class LearningScheduler {
       
       if (runsToday >= this.config.maxRunsPerDay) {
         this.logger.info({ runsToday, max: this.config.maxRunsPerDay }, 'Daily run limit reached');
-        this.scheduleNext();
         return;
       }
       
       if (costToday >= this.config.maxDailyCostUsd) {
         this.logger.info({ costToday, max: this.config.maxDailyCostUsd }, 'Daily cost limit reached');
-        this.scheduleNext();
         return;
       }
       
@@ -163,7 +171,6 @@ export class LearningScheduler {
       if (pending.length > 0) {
         this.logger.info({ pendingCount: pending.length }, 'Starting need-driven learning run');
         await this.runLearning(pending, 'needs');
-        this.scheduleNext();
         return;
       }
       
@@ -178,7 +185,7 @@ export class LearningScheduler {
     } catch (err) {
       this.logger.error({ err }, 'Learning check failed');
     } finally {
-      this.scheduleNext();
+      if (reschedule) this.scheduleNext();
     }
   }
 

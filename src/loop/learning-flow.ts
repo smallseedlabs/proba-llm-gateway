@@ -5,6 +5,7 @@
  */
 
 import type { LearningExamples } from '../learning/scheduler.js';
+import type { LearningNeed } from '../learning/needs.js';
 
 export const LEARNING_ALLOWED_VERBS = [
   // Read-only verbs
@@ -17,6 +18,8 @@ export const LEARNING_ALLOWED_VERBS = [
   'fx.rate',
   // Save verbs
   'creative.save_learning',
+  // Resolve pending needs during a learning run
+  'brain.resolve_learning_need',
 ] as const;
 
 export interface LearningRunConstraints {
@@ -28,10 +31,28 @@ export interface LearningRunConstraints {
   savesUsed: number;
 }
 
+function formatPendingNeeds(needs: readonly LearningNeed[]): string {
+  if (needs.length === 0) {
+    return '## Pending Needs\n\nNone — this is a general sweep. Explore analytics, platform updates, and competitor moves within budget.';
+  }
+  const lines = needs.map((n, i) => {
+    const bits = [
+      `${i + 1}. **${n.topic}** (id: \`${n.id}\`, source: ${n.source})`,
+      `   Why: ${n.why}`,
+    ];
+    if (n.evidence) bits.push(`   Evidence: ${n.evidence}`);
+    if (n.platform) bits.push(`   Platform: ${n.platform}`);
+    return bits.join('\n');
+  });
+  return `## Pending Needs\n\nResearch, resolve (\`brain.resolve_learning_need\`), or dismiss each:\n\n${lines.join('\n\n')}`;
+}
+
 export function formatLearningBrief(
   examples: LearningExamples | undefined,
-  constraints: LearningRunConstraints
+  constraints: LearningRunConstraints,
+  needs: readonly LearningNeed[] = []
 ): string {
+  const needsSection = formatPendingNeeds(needs);
   if (!examples) {
     return `# Autonomous Learning Run
 
@@ -45,8 +66,10 @@ Proceeding conservatively with safety constraints only.
 - Allowed URL prefixes: ${constraints.allowedSourcePrefixes.join(', ')}
 - Allowed verbs: ${LEARNING_ALLOWED_VERBS.join(', ')}
 
+${needsSection}
+
 ## Task
-Decide what to learn from: (a) recent campaign analytics, (b) platform news/updates from allowed sources, (c) competitor moves if recorded.
+Decide what to learn from pending needs and, within budget: (a) recent campaign analytics, (b) platform news/updates from allowed sources, (c) competitor moves if recorded.
 Only save verified, actionable lessons. Skip speculation and unverified claims.`;
   }
 
@@ -124,19 +147,23 @@ ${principlesText}
 - **Allowed verbs:** ${LEARNING_ALLOWED_VERBS.join(', ')}
 - **Prohibited:** No campaign creation, no spend actions, no user messaging
 
+${needsSection}
+
 ## Your Task
 
-Decide what to learn from these source types (within budgets):
+Prioritize pending needs above. For each, research within budget then call \`brain.resolve_learning_need\` with outcome learned or dismissed.
 
-1. **Platform analytics:** Read recent campaign performance (analytics.compare_metrics). Distill what worked or didn't (creative, audience, platform) into creative_case with source 'campaign_result'. Skip if no data.
+Also consider these source types when relevant:
 
-2. **Ads industry news and platform updates:** Read recent posts from allowed sources (web.search + web.read). Save platform changes as platform knowledge and creative lessons as creative_case with source 'research'.
+1. **Platform analytics:** Read recent campaign performance (analytics.compare_metrics). Distill what worked or didn't into creative_case with source 'campaign_result'. Skip if no data.
 
-3. **Competitor moves:** If competitor domains or public ad URLs are recorded (check context), read a few and save lessons. Skip if none.
+2. **Ads industry news and platform updates:** Read recent posts from allowed sources (web.search + web.read). Save platform changes and creative lessons as creative_case with source 'research'.
+
+3. **Competitor moves:** If competitor domains or public ad URLs are recorded, read a few and save lessons. Skip if none.
 
 **Remember:** Only save lessons that are verified, actionable, specific, and significant. Skip vague benchmarks, unverified claims, and speculation.
 
-Begin by deciding which sources to explore and what to look for. Work within your budgets.`;
+Begin with pending needs when present. Work within your budgets.`;
 }
 
 export function checkLearningVerbAllowed(verbName: string): boolean {

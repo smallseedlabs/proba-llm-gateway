@@ -238,7 +238,27 @@ export async function createRuntime(config: GatewayServiceConfig, overrides: Run
         fetchImpl: overrides.fetch,
       })
     : undefined;
-  const tools = overrides.tools ?? new DomainLimbExecutor(ads, researchRuntime, config.ads.goalCaps, memoryKnowledgeClient, memoryKnowledgeClient);
+  // Bridge so tools/coordinator can record needs before LearningScheduler exists.
+  const learningNeedsBridge: import('./learning/needs-port.js').LearningNeedsPort & {
+    bind(port: import('./learning/needs-port.js').LearningNeedsPort): void;
+  } = (() => {
+    let target: import('./learning/needs-port.js').LearningNeedsPort | undefined;
+    return {
+      bind(port) {
+        target = port;
+      },
+      recordNeed(need) {
+        return target?.recordNeed(need) ?? { recorded: false };
+      },
+      resolveNeed(id, outcome, note) {
+        return target?.resolveNeed(id, outcome, note) ?? false;
+      },
+    };
+  })();
+
+  const tools =
+    overrides.tools ??
+    new DomainLimbExecutor(ads, researchRuntime, config.ads.goalCaps, memoryKnowledgeClient, memoryKnowledgeClient);
   const runs =
     overrides.runs ??
     (config.env === 'test' || !config.runStoreDir ? new MemoryRunStore(config.env) : new FileRunStore(config.runStoreDir));
@@ -278,6 +298,7 @@ export async function createRuntime(config: GatewayServiceConfig, overrides: Run
     actionOutcomeStore,
     assertionKeys,
     knowledge: memoryKnowledgeClient,
+    learningNeeds: learningNeedsBridge,
   });
 
   let learningScheduler: import('./learning/scheduler.js').LearningScheduler | undefined;
@@ -297,6 +318,10 @@ export async function createRuntime(config: GatewayServiceConfig, overrides: Run
         return await startLearningRun(coordinator, config, examples, needs);
       }
     );
+    learningNeedsBridge.bind(learningScheduler);
+    if (tools instanceof DomainLimbExecutor) {
+      tools.setLearningNeeds(learningScheduler);
+    }
   }
 
   return {

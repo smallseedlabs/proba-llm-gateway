@@ -62,6 +62,7 @@ export interface LoopCoordinatorDeps {
   actionOutcomeStore: ActionOutcomeStore;
   assertionKeys?: JWTVerifyGetKey;
   knowledge?: import('../adapters/memory-knowledge.js').MemoryKnowledgeReader & import('../adapters/memory-knowledge.js').MemoryKnowledgeWriter;
+  learningNeeds?: import('../learning/needs-port.js').LearningNeedsPort;
 }
 
 const TERMINAL: ReadonlySet<RunStatus> = new Set(['completed', 'failed', 'cancelled', 'paused', 'stopped', 'ambiguous']);
@@ -290,6 +291,7 @@ export class LoopCoordinator {
       actionPolicyStore: this.deps.actionPolicyStore,
       actionOutcomeStore: this.deps.actionOutcomeStore,
       knowledge: this.deps.knowledge,
+      learningNeeds: this.deps.learningNeeds,
       persist: (row: RunRecord) => this.deps.runs.put(row),
       relay: (row: RunRecord) => this.relay(row),
     };
