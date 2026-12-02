@@ -283,6 +283,7 @@ export async function runBoundedLoop(
           ? limbFilter(name) && AUTONOMOUS_ALLOWED_VERBS.has(name)
           : limbFilter(name) && !isReviewVerb(name)) && verbMode(guardrails, name) !== 'deny';
     let creativeCasesText: string | undefined;
+    let caseRetrieval: RunBriefFacts['caseRetrieval'];
     if (deps.knowledge && !brainReview && !autonomousStep && request.userSuppliedInput?.landingPageUrl) {
       try {
         const landingUrl = readUserSuppliedLanding(request.userSuppliedInput);
@@ -313,9 +314,26 @@ export async function runBoundedLoop(
           goalMetric: request.stepType === 'plan_goal' ? 'traffic' : undefined,
         };
         
-        const cases = await fetchRelevantCases(deps.knowledge, caseContext, cancellation.signal);
-        creativeCasesText = formatCasesForBrief(cases);
-        if (cases.length === 0 && deps.learningNeeds) {
+        const retrieval = await fetchRelevantCases(deps.knowledge, caseContext, cancellation.signal);
+        creativeCasesText = formatCasesForBrief(retrieval.cases);
+        caseRetrieval = {
+          ran: retrieval.ran,
+          caseCount: retrieval.cases.length,
+          ...(retrieval.error ? { error: retrieval.error } : {}),
+        };
+        if (retrieval.error) {
+          record.events.push(
+            gatewayAuditEvent(request, {
+              action: 'tool.failed',
+              outcome: 'failure',
+              occurredAt: deps.clock.isoNow(),
+              errorCode: 'memory_case_retrieval_failed',
+              errorMessage: retrieval.error,
+              details: { component: 'creative-cases', caseCount: 0 },
+            })
+          );
+        }
+        if (retrieval.cases.length === 0 && deps.learningNeeds) {
           const topic = [
             'No matching creative cases',
             caseContext.platform ? `for ${caseContext.platform}` : '',
@@ -331,9 +349,22 @@ export async function runBoundedLoop(
             ...(caseContext.platform ? { platform: caseContext.platform } : {}),
           });
         }
-      } catch {
-        // Best-effort: creative cases are supplemental; planning continues without them when unavailable
+      } catch (err) {
+        const reason = err instanceof Error ? err.message : String(err);
+        caseRetrieval = { ran: true, caseCount: 0, error: reason };
+        record.events.push(
+          gatewayAuditEvent(request, {
+            action: 'tool.failed',
+            outcome: 'failure',
+            occurredAt: deps.clock.isoNow(),
+            errorCode: 'memory_case_retrieval_failed',
+            errorMessage: reason,
+            details: { component: 'creative-cases', caseCount: 0 },
+          })
+        );
       }
+    } else if (!deps.knowledge && !brainReview && !autonomousStep && request.userSuppliedInput?.landingPageUrl) {
+      caseRetrieval = { ran: false, caseCount: 0, error: 'memory_api_unconfigured' };
     }
     // Populate learning field for autonomous_learning runs
     let learningFacts: RunBriefFacts['learning'] | undefined;
@@ -356,6 +387,7 @@ export async function runBoundedLoop(
       ...(reviewFacts ? { review: brainReviewBrief(request, reviewFacts) } : {}),
       planFit: spendCapsBriefText(mergeSpendCaps(deps.config.ads?.goalCaps ?? {}, request.goalSpendCaps), request.userSuppliedInput?.conversionTracking?.verified === true),
       ...(creativeCasesText ? { creativeCases: creativeCasesText } : {}),
+      ...(caseRetrieval ? { caseRetrieval } : {}),
       ...(learningFacts ? { learning: learningFacts } : {}),
     };
     record.messages =

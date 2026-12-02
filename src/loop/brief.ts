@@ -19,6 +19,15 @@ export interface RunBudgetView {
   maxTotalTokens: number | null;
 }
 
+export interface CaseRetrievalBriefFacts {
+  /** Whether memory case retrieval was attempted on this loop. */
+  ran: boolean;
+  /** How many cases were injected into the brief. */
+  caseCount: number;
+  /** Non-secret failure reason when retrieval failed; planning continues. */
+  error?: string;
+}
+
 export interface RunBriefFacts {
   /** Tool names offered to the model on this loop. */
   offeredTools: readonly string[];
@@ -30,6 +39,8 @@ export interface RunBriefFacts {
   planFit?: string;
   /** Creative case studies retrieved for this run. */
   creativeCases?: string;
+  /** Whether case retrieval ran and how many cases were used (debug/observability). */
+  caseRetrieval?: CaseRetrievalBriefFacts;
   /** Learning run examples, constraints and pending needs; present only for autonomous_learning runs. */
   learning?: {
     examples: LearningExamples | undefined;
@@ -117,6 +128,11 @@ export function runBriefText(request: HubRunRequest | undefined, facts: RunBrief
     creativeLine(request),
     GROUNDING,
     facts.creativeCases ?? '',
+    facts.caseRetrieval
+      ? `[case retrieval] ran=${facts.caseRetrieval.ran}; cases=${facts.caseRetrieval.caseCount}${
+          facts.caseRetrieval.error ? `; error=${facts.caseRetrieval.error}` : ''
+        }.`
+      : '',
     CREATIVE_PROCESS,
     'You choose these yourself and put them on the creative.draft_post card (plan + targeting); the operator can override any of it.',
     'Invariants: match ads.create_campaign currency to the goal/workspace caps currency in context. Ads creates every campaign PAUSED with a lifetime cap and an end date; ' +

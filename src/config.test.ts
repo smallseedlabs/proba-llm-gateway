@@ -38,4 +38,59 @@ describe('loadConfig', () => {
       /LLM_QUOTA_UNKNOWN_POLICY/
     );
   });
+
+  const productionBase = {
+    NODE_ENV: 'production',
+    AUDIT_PUBLISHER: 'redis',
+    REDIS_URL: 'redis://localhost:6379',
+    HUB_SERVICE_PUBLIC_KEY_FILE: '/keys/hub.pub',
+    HUB_ASSERTION_PUBLIC_KEY_FILE: '/keys/assertion.pub',
+    GATEWAY_LLM_PRIVATE_KEY_FILE: '/keys/gateway.pem',
+    GATEWAY_LLM_KEY_ID: 'gw-1',
+    LLM_BASE_URL: 'http://llm:3600',
+    CONTEXT_BRIDGE_URL: 'http://context:3500',
+    RUN_STORE_DIR: '/data/runs',
+    RESEARCH_STORE_DIR: '/data/research',
+    ANALYTICS_STORE_DIR: '/data/analytics',
+    ACTION_POLICY_STORE_DIR: '/data/action-policies',
+    ACTION_OUTCOME_STORE_DIR: '/data/action-outcomes',
+  } as const;
+
+  it('refuses static MEMORY_API_TOKEN in production', () => {
+    expect(() =>
+      loadConfig({
+        ...productionBase,
+        MEMORY_API_TOKEN: 'static-token',
+      })
+    ).toThrow(/MEMORY_API_TOKEN is not allowed in production/);
+  });
+
+  it('requires service private key when MEMORY_API_URL is set in production', () => {
+    expect(() =>
+      loadConfig({
+        ...productionBase,
+        MEMORY_API_URL: 'http://memory-api:3200',
+      })
+    ).toThrow(/MEMORY_API_SERVICE_PRIVATE_KEY_FILE is required/);
+  });
+
+  it('requires MEMORY_API_SERVICE_KEY_ID when service key file is set', () => {
+    expect(() =>
+      loadConfig({
+        ...productionBase,
+        MEMORY_API_SERVICE_PRIVATE_KEY_FILE: '/keys/memory.pem',
+      })
+    ).toThrow(/MEMORY_API_SERVICE_KEY_ID is required/);
+  });
+
+  it('allows memory service key configuration in production', () => {
+    const cfg = loadConfig({
+      ...productionBase,
+      MEMORY_API_URL: 'http://memory-api:3200',
+      MEMORY_API_SERVICE_PRIVATE_KEY_FILE: '/keys/memory.pem',
+      MEMORY_API_SERVICE_KEY_ID: 'memory-1',
+    });
+    expect(cfg.memoryApi?.serviceKeyFile).toBe('/keys/memory.pem');
+    expect(cfg.memoryApi?.serviceKeyId).toBe('memory-1');
+  });
 });

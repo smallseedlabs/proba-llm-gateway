@@ -105,11 +105,20 @@ export function formatCasesForBrief(cases: readonly CreativeCaseEntry[]): string
   return header + caseText.trim();
 }
 
+export interface CaseRetrievalResult {
+  cases: readonly CreativeCaseEntry[];
+  /** True when memory was queried (or attempted). */
+  ran: boolean;
+  /** Present when retrieval failed; planning continues with empty cases. */
+  error?: string;
+}
+
 export async function fetchRelevantCases(
   reader: MemoryKnowledgeReader,
   ctx: CreativeCaseContext,
-  signal?: AbortSignal
-): Promise<readonly CreativeCaseEntry[]> {
+  signal?: AbortSignal,
+  logger?: { warn: (obj: Record<string, unknown>, msg?: string) => void }
+): Promise<CaseRetrievalResult> {
   try {
     const query = buildCaseQuery(ctx);
     const cases = await reader.searchCreativeCases(
@@ -121,9 +130,11 @@ export async function fetchRelevantCases(
       },
       signal
     );
-    return cases.slice(0, MAX_CASES_TO_INJECT);
-  } catch {
-    return [];
+    return { cases: cases.slice(0, MAX_CASES_TO_INJECT), ran: true };
+  } catch (err) {
+    const reason = err instanceof Error ? err.message : String(err);
+    logger?.warn({ component: 'creative-cases', reason }, 'creative case retrieval failed; planning continues');
+    return { cases: [], ran: true, error: reason };
   }
 }
 

@@ -11,6 +11,7 @@ import { loadSigningPrivateKey } from './auth/private-key.js';
 import { ServiceTokenAuth } from './auth/service-token.js';
 import { FirebaseAdminAuth, type AdminAuth } from './auth/admin-auth.js';
 import { createLlmTokenSigner } from './auth/mint-llm-token.js';
+import { createMemoryTokenSigner } from './auth/mint-memory-token.js';
 import { LogAuditPublisher, RedisAuditPublisher } from './adapters/audit-redis.js';
 import { FileRunStore } from './adapters/file-run-store.js';
 import { MemoryRunStore } from './adapters/memory-run-store.js';
@@ -230,14 +231,39 @@ export async function createRuntime(config: GatewayServiceConfig, overrides: Run
       ? new MemoryActionOutcomeStore(config.env)
       : new FileActionOutcomeStore(config.actionPolicy.outcomeStoreDir));
   const researchRuntime = { provider: researchProvider, store: researchStore, clock };
-  const memoryKnowledgeClient = config.memoryApi?.baseUrl
-    ? new HttpMemoryKnowledgeClient({
-        baseUrl: config.memoryApi.baseUrl,
-        token: config.memoryApi.token,
-        timeoutMs: config.memoryApi.timeoutMs,
-        fetchImpl: overrides.fetch,
-      })
-    : undefined;
+
+  // Memory-api knowledge client: use EdDSA service token signer if key is configured, else static token
+  let memoryKnowledgeClient: HttpMemoryKnowledgeClient | undefined;
+  if (config.memoryApi?.baseUrl) {
+    let memoryTokenSigner;
+    if (config.memoryApi.serviceKeyFile) {
+      const memoryServiceKey = await loadSigningPrivateKey(config.memoryApi.serviceKeyFile, {
+        envName: 'MEMORY_API_SERVICE_PRIVATE_KEY_FILE',
+        kid: config.memoryApi.serviceKeyId,
+        nodeEnv: config.env,
+      });
+      memoryTokenSigner = createMemoryTokenSigner({
+        signingKey: memoryServiceKey,
+        ttlSeconds: 60,
+        now: () => clock.now(),
+      });
+      logger.info({ kid: memoryTokenSigner.kid }, 'memory-api service token signer configured');
+    } else if (config.env === 'production' && !config.memoryApi.token) {
+      logger.warn('MEMORY_API_URL is set but no auth is configured; knowledge operations will fail');
+    }
+
+    memoryKnowledgeClient = new HttpMemoryKnowledgeClient({
+      baseUrl: config.memoryApi.baseUrl,
+      token: config.memoryApi.token,
+      tokenSigner: memoryTokenSigner,
+      timeoutMs: config.memoryApi.timeoutMs,
+      fetchImpl: overrides.fetch,
+      logger,
+    });
+  } else if (config.env === 'production') {
+    logger.warn('MEMORY_API_URL is not configured; creative case retrieval is disabled');
+  }
+
   // Bridge so tools/coordinator can record needs before LearningScheduler exists.
   const learningNeedsBridge: import('./learning/needs-port.js').LearningNeedsPort & {
     bind(port: import('./learning/needs-port.js').LearningNeedsPort): void;

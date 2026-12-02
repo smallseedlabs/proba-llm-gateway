@@ -35,11 +35,12 @@ function mockCase(overrides: Partial<CreativeCaseEntry> = {}): CreativeCaseEntry
 }
 
 describe('creative cases: fail-soft invariants', () => {
-  it('fetchRelevantCases returns empty array when memory is down', async () => {
+  it('fetchRelevantCases returns empty cases, logs, and continues when memory is down', async () => {
     const failingReader: MemoryKnowledgeReader = {
       searchCreativeCases: vi.fn().mockRejectedValue(new Error('memory service unavailable')),
       readPlatformMinimums: vi.fn(),
     };
+    const warnings: string[] = [];
 
     const ctx: CreativeCaseContext = {
       goalText: 'Launch our developer tools product',
@@ -48,8 +49,15 @@ describe('creative cases: fail-soft invariants', () => {
       goalMetric: 'traffic',
     };
 
-    const cases = await fetchRelevantCases(failingReader, ctx);
-    expect(cases).toEqual([]);
+    const result = await fetchRelevantCases(failingReader, ctx, undefined, {
+      warn: (_obj, msg) => {
+        if (msg) warnings.push(msg);
+      },
+    });
+    expect(result.cases).toEqual([]);
+    expect(result.ran).toBe(true);
+    expect(result.error).toContain('memory service unavailable');
+    expect(warnings.some((w) => w.includes('creative case retrieval failed'))).toBe(true);
   });
 
   it('searchCreativeCases propagates to reader', async () => {
@@ -155,8 +163,10 @@ describe('creative cases: injected text capping', () => {
       goalMetric: 'traffic',
     };
 
-    const cases = await fetchRelevantCases(reader, ctx);
-    expect(cases.length).toBeLessThanOrEqual(4);
+    const result = await fetchRelevantCases(reader, ctx);
+    expect(result.cases.length).toBeLessThanOrEqual(4);
+    expect(result.ran).toBe(true);
+    expect(result.error).toBeUndefined();
   });
 
   it('formatCasesForBrief limits principles shown to 3', () => {

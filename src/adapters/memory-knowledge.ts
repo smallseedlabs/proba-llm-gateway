@@ -1,6 +1,8 @@
 /**
- * Best-effort write-back client for memory-api platform knowledge (`PUT /v1/knowledge/platforms`).
- * Failures are swallowed cleanly so an unavailable or unconfigured memory-api never breaks a run.
+ * Memory-api knowledge client: platform minimums + creative case search/write.
+ * Production authenticates with short-lived EdDSA service JWTs (tokenSigner).
+ * MEMORY_API_TOKEN remains for non-production only.
+ * Failures are logged and swallowed so an unavailable memory-api never breaks a run.
  */
 
 export type PlatformKnowledgeObjective = 'LINK_CLICKS' | 'IMPRESSIONS' | 'OFFSITE_CONVERSIONS';
@@ -72,11 +74,24 @@ export interface MemoryKnowledgeWriter {
   writeCreativeCase(entry: CreativeCaseEntry, signal?: AbortSignal): Promise<{ id: string } | null>;
 }
 
+export interface MemoryServiceTokenSigner {
+  readonly kid: string;
+  mint(now?: Date): Promise<string>;
+}
+
+export interface MemoryKnowledgeLogger {
+  warn: (obj: Record<string, unknown> | string, msg?: string) => void;
+}
+
 export interface HttpMemoryKnowledgeWriterOptions {
   baseUrl: string;
+  /** Static token (non-production only). Production uses tokenSigner. */
   token?: string;
+  /** EdDSA service token signer (production). Mints short-lived tokens per request. */
+  tokenSigner?: MemoryServiceTokenSigner;
   timeoutMs?: number;
   fetchImpl?: typeof fetch;
+  logger?: MemoryKnowledgeLogger;
 }
 
 const MAX_CASE_TEXT_TOKENS = 300;
@@ -89,34 +104,53 @@ function truncateCaseText(text: string, maxChars: number = MAX_CASE_TEXT_TOKENS 
 export class HttpMemoryKnowledgeClient implements MemoryKnowledgeReader, MemoryKnowledgeWriter {
   private readonly baseUrl: string;
   private readonly token: string;
+  private readonly tokenSigner?: MemoryServiceTokenSigner;
   private readonly timeoutMs: number;
   private readonly fetchImpl: typeof fetch;
+  private readonly logger?: MemoryKnowledgeLogger;
 
   constructor(opts: HttpMemoryKnowledgeWriterOptions) {
     let base = opts.baseUrl.trim();
     while (base.endsWith('/')) base = base.slice(0, -1);
     this.baseUrl = base;
     this.token = (opts.token ?? '').trim();
+    this.tokenSigner = opts.tokenSigner;
     this.timeoutMs = opts.timeoutMs ?? 5_000;
     this.fetchImpl = opts.fetchImpl ?? fetch;
+    this.logger = opts.logger;
+  }
+
+  private async authorizationHeader(): Promise<Record<string, string>> {
+    if (this.tokenSigner) {
+      const token = await this.tokenSigner.mint();
+      return { Authorization: `Bearer ${token}` };
+    }
+    if (this.token) {
+      return { Authorization: `Bearer ${this.token}` };
+    }
+    return {};
+  }
+
+  private warn(msg: string, details: Record<string, unknown> = {}): void {
+    if (!this.logger) return;
+    this.logger.warn({ component: 'memory-knowledge', ...details }, msg);
   }
 
   async readPlatformMinimums(workspaceId: string, platforms: readonly string[], signal?: AbortSignal): Promise<readonly CachedPlatformKnowledge[]> {
     if (!this.baseUrl || platforms.length === 0) return [];
-    
+
     const results: CachedPlatformKnowledge[] = [];
-    
-    // Query each platform separately since the API filters by platform
+
     await Promise.allSettled(
       platforms.map(async (platform) => {
         try {
           const params = new URLSearchParams({ platform, workspaceId });
           const url = `${this.baseUrl}/v1/knowledge/platforms?${params}`;
-          const headers: Record<string, string> = { 'Accept': 'application/json' };
-          if (this.token) {
-            headers.Authorization = `Bearer ${this.token}`;
-          }
-          
+          const headers: Record<string, string> = {
+            Accept: 'application/json',
+            ...(await this.authorizationHeader()),
+          };
+
           const timeoutSignal = AbortSignal.timeout(this.timeoutMs);
           const reqSignal = signal ? AbortSignal.any([signal, timeoutSignal]) : timeoutSignal;
           const res = await this.fetchImpl(url, {
@@ -124,52 +158,62 @@ export class HttpMemoryKnowledgeClient implements MemoryKnowledgeReader, MemoryK
             headers,
             signal: reqSignal,
           });
-          
-          if (res.ok) {
-            const data = await res.json() as { entries?: unknown[] };
-            if (data && Array.isArray(data.entries)) {
-              for (const entry of data.entries) {
-                if (entry && typeof entry === 'object' && entry !== null) {
-                  const e = entry as Record<string, unknown>;
-                  if (
-                    typeof e.platform === 'string' &&
-                    typeof e.minDailyBudget === 'number' &&
-                    typeof e.currency === 'string'
-                  ) {
-                    results.push({
-                      platform: e.platform,
-                      currency: e.currency,
-                      minDailyBudget: e.minDailyBudget,
-                      objective: typeof e.objective === 'string' ? e.objective as PlatformKnowledgeObjective : undefined,
-                      source: (e.source === 'platform_api' || e.source === 'research' || e.source === 'platform_error') ? e.source : 'platform_api',
-                      asOf: typeof e.asOf === 'string' ? e.asOf : undefined,
-                      observedAt: typeof e.observedAt === 'string' ? e.observedAt : undefined,
-                    });
-                  }
+
+          if (!res.ok) {
+            this.warn('memory-api platform minimums read failed', { status: res.status, reason: res.statusText, platform });
+            return;
+          }
+
+          const data = (await res.json()) as { entries?: unknown[] };
+          if (data && Array.isArray(data.entries)) {
+            for (const entry of data.entries) {
+              if (entry && typeof entry === 'object' && entry !== null) {
+                const e = entry as Record<string, unknown>;
+                if (
+                  typeof e.platform === 'string' &&
+                  typeof e.minDailyBudget === 'number' &&
+                  typeof e.currency === 'string'
+                ) {
+                  results.push({
+                    platform: e.platform,
+                    currency: e.currency,
+                    minDailyBudget: e.minDailyBudget,
+                    objective: typeof e.objective === 'string' ? (e.objective as PlatformKnowledgeObjective) : undefined,
+                    source:
+                      e.source === 'platform_api' || e.source === 'research' || e.source === 'platform_error'
+                        ? e.source
+                        : 'platform_api',
+                    asOf: typeof e.asOf === 'string' ? e.asOf : undefined,
+                    observedAt: typeof e.observedAt === 'string' ? e.observedAt : undefined,
+                  });
                 }
               }
             }
           }
-        } catch {
-          // Best-effort: skip platforms that fail to load
+        } catch (err) {
+          this.warn('memory-api platform minimums read error', {
+            platform,
+            reason: err instanceof Error ? err.message : String(err),
+          });
         }
       })
     );
-    
+
     return results;
   }
 
   async writePlatformMinimums(entries: readonly PlatformMinimumKnowledgeEntry[], signal?: AbortSignal): Promise<void> {
     if (!this.baseUrl || entries.length === 0) return;
     const url = `${this.baseUrl}/v1/knowledge/platforms`;
-    const headers: Record<string, string> = { 'Content-Type': 'application/json' };
-    if (this.token) {
-      headers.Authorization = `Bearer ${this.token}`;
-    }
 
     await Promise.allSettled(
       entries.map(async (entry) => {
         try {
+          const headers: Record<string, string> = {
+            'Content-Type': 'application/json',
+            ...(await this.authorizationHeader()),
+          };
+
           const timeoutSignal = AbortSignal.timeout(this.timeoutMs);
           const reqSignal = signal ? AbortSignal.any([signal, timeoutSignal]) : timeoutSignal;
           const res = await this.fetchImpl(url, {
@@ -178,9 +222,20 @@ export class HttpMemoryKnowledgeClient implements MemoryKnowledgeReader, MemoryK
             body: JSON.stringify(entry),
             signal: reqSignal,
           });
+
+          if (!res.ok) {
+            this.warn('memory-api platform minimums write failed', {
+              status: res.status,
+              reason: res.statusText,
+              platform: entry.platform,
+            });
+          }
           await res.text().catch(() => {});
-        } catch {
-          // Best-effort: never throw if memory-api is down, timed out, or aborted.
+        } catch (err) {
+          this.warn('memory-api platform minimums write error', {
+            platform: entry.platform,
+            reason: err instanceof Error ? err.message : String(err),
+          });
         }
       })
     );
@@ -191,20 +246,18 @@ export class HttpMemoryKnowledgeClient implements MemoryKnowledgeReader, MemoryK
 
     try {
       const url = `${this.baseUrl}/v1/knowledge/cases/search`;
-      const headers: Record<string, string> = { 
+      const headers: Record<string, string> = {
         'Content-Type': 'application/json',
-        'Accept': 'application/json' 
+        Accept: 'application/json',
+        ...(await this.authorizationHeader()),
       };
-      if (this.token) {
-        headers.Authorization = `Bearer ${this.token}`;
-      }
 
       const timeoutSignal = AbortSignal.timeout(this.timeoutMs);
       const reqSignal = signal ? AbortSignal.any([signal, timeoutSignal]) : timeoutSignal;
 
-      const body: Record<string, unknown> = { 
-        query: query.query, 
-        kind: query.kind 
+      const body: Record<string, unknown> = {
+        query: query.query,
+        kind: query.kind,
       };
       if (query.k !== undefined) body.k = query.k;
       if (query.platform !== undefined) body.platform = query.platform;
@@ -216,9 +269,12 @@ export class HttpMemoryKnowledgeClient implements MemoryKnowledgeReader, MemoryK
         signal: reqSignal,
       });
 
-      if (!res.ok) return [];
+      if (!res.ok) {
+        this.warn('memory-api creative case search failed', { status: res.status, reason: res.statusText });
+        return [];
+      }
 
-      const data = await res.json() as { cases?: unknown[] };
+      const data = (await res.json()) as { cases?: unknown[] };
       if (!data || !Array.isArray(data.cases)) return [];
 
       const results: CreativeCaseEntry[] = [];
@@ -227,16 +283,18 @@ export class HttpMemoryKnowledgeClient implements MemoryKnowledgeReader, MemoryK
           const wrapper = item as Record<string, unknown>;
           const c = wrapper.case;
           if (!c || typeof c !== 'object' || c === null) continue;
-          
+
           const e = c as Record<string, unknown>;
           const sit = e.situation;
-          
+
           if (
             typeof e.title === 'string' &&
             typeof e.strongExample === 'string' &&
             typeof e.whyItWorks === 'string' &&
             Array.isArray(e.principles) &&
-            sit && typeof sit === 'object' && sit !== null &&
+            sit &&
+            typeof sit === 'object' &&
+            sit !== null &&
             (e.source === 'seed' || e.source === 'research' || e.source === 'campaign_result')
           ) {
             const situation = sit as Record<string, unknown>;
@@ -275,7 +333,10 @@ export class HttpMemoryKnowledgeClient implements MemoryKnowledgeReader, MemoryK
         }
       }
       return results;
-    } catch {
+    } catch (err) {
+      this.warn('memory-api creative case search error', {
+        reason: err instanceof Error ? err.message : String(err),
+      });
       return [];
     }
   }
@@ -285,13 +346,11 @@ export class HttpMemoryKnowledgeClient implements MemoryKnowledgeReader, MemoryK
 
     try {
       const url = `${this.baseUrl}/v1/knowledge/cases`;
-      const headers: Record<string, string> = { 
+      const headers: Record<string, string> = {
         'Content-Type': 'application/json',
-        'Accept': 'application/json'
+        Accept: 'application/json',
+        ...(await this.authorizationHeader()),
       };
-      if (this.token) {
-        headers.Authorization = `Bearer ${this.token}`;
-      }
 
       const timeoutSignal = AbortSignal.timeout(this.timeoutMs);
       const reqSignal = signal ? AbortSignal.any([signal, timeoutSignal]) : timeoutSignal;
@@ -305,7 +364,7 @@ export class HttpMemoryKnowledgeClient implements MemoryKnowledgeReader, MemoryK
         principles: entry.principles.slice(0, 20),
         source: entry.source,
       };
-      
+
       if (entry.weakExample !== null && entry.weakExample !== undefined) {
         body.weakExample = entry.weakExample;
       }
@@ -323,15 +382,21 @@ export class HttpMemoryKnowledgeClient implements MemoryKnowledgeReader, MemoryK
         signal: reqSignal,
       });
 
-      if (!res.ok) return null;
+      if (!res.ok) {
+        this.warn('memory-api creative case write failed', { status: res.status, reason: res.statusText });
+        return null;
+      }
 
-      const data = await res.json() as { id?: string };
+      const data = (await res.json()) as { id?: string };
       return data && typeof data.id === 'string' ? { id: data.id } : null;
-    } catch {
+    } catch (err) {
+      this.warn('memory-api creative case write error', {
+        reason: err instanceof Error ? err.message : String(err),
+      });
       return null;
     }
   }
 }
 
-// Legacy export for backward compatibility
+/** Legacy export for backward compatibility. */
 export class HttpMemoryKnowledgeWriter extends HttpMemoryKnowledgeClient {}
