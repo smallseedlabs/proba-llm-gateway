@@ -6,6 +6,8 @@
 import type { HubRunRequest } from '../types/run.js';
 import { normalizeLandingPageUrl } from '../research/input.js';
 import { isAutonomousStepType } from '../preflight/intent.js';
+import type { LearningExamples } from '../learning/scheduler.js';
+import { formatLearningBrief, type LearningRunConstraints } from './learning-flow.js';
 
 export interface RunBudgetView {
   /** Loop (iteration) being run now, 1-based. */
@@ -28,6 +30,11 @@ export interface RunBriefFacts {
   planFit?: string;
   /** Creative case studies retrieved for this run. */
   creativeCases?: string;
+  /** Learning run examples and constraints; present only for autonomous_learning runs. */
+  learning?: {
+    examples: LearningExamples | undefined;
+    constraints: LearningRunConstraints;
+  };
 }
 
 /** Used only when the context packet carries no self memory (memory-api unavailable). The full self lives in proba-memory. */
@@ -85,6 +92,11 @@ function autonomousBriefSection(request: HubRunRequest | undefined): string {
 }
 
 export function runBriefText(request: HubRunRequest | undefined, facts: RunBriefFacts): string {
+  // Learning runs use a separate brief format
+  if (request?.stepType === 'autonomous_learning' && facts.learning) {
+    return formatLearningBrief(facts.learning.examples, facts.learning.constraints);
+  }
+  
   const url = normalizeLandingPageUrl(request?.userSuppliedInput?.landingPageUrl);
   const rawConnected = (request?.userSuppliedInput as { connectedPlatforms?: unknown } | undefined)?.connectedPlatforms;
   const connected = Array.isArray(rawConnected)

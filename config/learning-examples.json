@@ -1,0 +1,195 @@
+{
+  "version": "0.1.0",
+  "description": "Training examples that show the Brain how to conduct autonomous learning runs. These are NOT hardcoded rules—they demonstrate the learning process: what to read, what to notice, why it matters, and how to save lessons. The Brain decides independently within safety constraints.",
+  "examples": [
+    {
+      "id": "platform-minimum-change",
+      "scenario": "Meta raised traffic campaign minimum",
+      "sourceRead": {
+        "url": "https://www.facebook.com/business/help/1695334467442107",
+        "excerpt": "As of November 2026, the minimum daily budget for Traffic objective campaigns is $10 USD (previously $5). This applies to all ad accounts globally.",
+        "retrievedAt": "2026-11-15T10:00:00Z"
+      },
+      "noticed": "Meta doubled the minimum daily budget for Traffic campaigns from $5 to $10 USD, effective November 2026, applying globally.",
+      "whyItMatters": "This directly affects our campaign planning logic. Any Traffic campaign we create with less than $10/day will be rejected by Meta. Our budget allocation algorithm needs to respect this new floor.",
+      "lessonSaved": {
+        "tool": "creative.save_learning",
+        "args": {
+          "title": "Meta Traffic campaign minimum raised to $10/day (Nov 2026)",
+          "lesson": "Meta increased minimum daily budget for Traffic objective from $5 to $10 USD globally as of November 2026. Plans allocating less than $10/day to Meta Traffic will fail at launch. Update budget allocation to respect this floor or use Awareness objective for lower budgets.",
+          "source": "research",
+          "sourceRef": "https://www.facebook.com/business/help/1695334467442107",
+          "platform": "meta",
+          "tags": ["minimum-budget", "traffic-objective", "platform-change"]
+        }
+      },
+      "reasoning": "High-value: affects every Traffic campaign. Actionable: we can adjust plans. Verified: from Meta's official docs. Specific: includes amount, date, objective."
+    },
+    {
+      "id": "creative-performance-pattern",
+      "scenario": "Internal analytics show carousel ads outperform single-image for SaaS",
+      "sourceRead": {
+        "type": "analytics",
+        "campaignId": "cmp_abc123",
+        "metrics": {
+          "carousel": { "ctr": 2.8, "cpc": 0.45, "impressions": 15000 },
+          "single_image": { "ctr": 1.2, "cpc": 0.78, "impressions": 15000 }
+        },
+        "audience": "B2B SaaS decision-makers, 35-55",
+        "platform": "meta"
+      },
+      "noticed": "Carousel ads (2.8% CTR, $0.45 CPC) significantly outperformed single-image ads (1.2% CTR, $0.78 CPC) for B2B SaaS audience on Meta, with identical spend and targeting.",
+      "whyItMatters": "Format choice directly impacts campaign efficiency. For similar B2B SaaS campaigns, carousel format could reduce CPC by ~42% and double CTR. This is a reusable creative lesson.",
+      "lessonSaved": {
+        "tool": "creative.save_learning",
+        "args": {
+          "title": "Meta carousel ads outperform single-image for B2B SaaS (2.3x CTR)",
+          "lesson": "Campaign cmp_abc123 showed carousel ads achieved 2.8% CTR vs 1.2% for single-image, and $0.45 CPC vs $0.78, targeting B2B SaaS decision-makers 35-55 on Meta. Carousel format allowed showcasing multiple product features, driving 2.3x higher engagement. Recommend carousel for similar B2B SaaS campaigns with feature-rich products.",
+          "source": "campaign_result",
+          "sourceRef": "cmp_abc123",
+          "platform": "meta",
+          "tags": ["carousel", "b2b", "saas", "creative-format", "ctr"]
+        }
+      },
+      "reasoning": "Performance delta is significant (2x+ CTR, 40%+ CPC reduction). Sample size is sufficient (15k impressions each). Context is specific (B2B SaaS, age range, platform). Actionable for future similar campaigns."
+    },
+    {
+      "id": "reddit-community-guidelines",
+      "scenario": "Reddit updated ad creative guidelines for community-safe content",
+      "sourceRead": {
+        "url": "https://redditinc.com/policies/advertising-policy-changes-2026",
+        "excerpt": "Effective December 2026: All ad creatives must include clear brand disclosure in the first sentence. Ads appearing in news/politics subreddits require additional review. Sensational claims without sources may be rejected.",
+        "retrievedAt": "2026-11-28T14:30:00Z"
+      },
+      "noticed": "Reddit now requires brand disclosure in first sentence of all ads (Dec 2026), and news/politics placements need extra review. Sensational claims can be rejected.",
+      "whyItMatters": "Copy structure matters for approval. Our Reddit ad creative must front-load brand identity and avoid sensational language in news contexts, or face rejection delays.",
+      "lessonSaved": {
+        "tool": "creative.save_learning",
+        "args": {
+          "title": "Reddit requires upfront brand disclosure and careful claims (Dec 2026)",
+          "lesson": "Reddit policy update December 2026: all ad copy must include clear brand disclosure in the first sentence. Ads targeting news/politics subreddits require additional review time. Sensational claims without supporting sources may be rejected. For Reddit campaigns, lead with '[Brand]: [value prop]' structure and use measured, verifiable claims, especially in news-related placements.",
+          "source": "research",
+          "sourceRef": "https://redditinc.com/policies/advertising-policy-changes-2026",
+          "platform": "reddit",
+          "tags": ["policy", "ad-copy", "approval-guidelines", "brand-disclosure"]
+        }
+      },
+      "reasoning": "Policy change affects ad approval rate. Specific actionable guidance (first-sentence disclosure, claim verification). Official source. Applies to all Reddit campaigns."
+    },
+    {
+      "id": "competitor-campaign-insight",
+      "scenario": "Competitor's LinkedIn campaign uses founder story angle",
+      "sourceRead": {
+        "type": "competitor_research",
+        "url": "https://www.linkedin.com/ad-library/detail/abc",
+        "creative": "Video ad showing founder's personal journey building the product, emphasizing problem-solution fit from lived experience.",
+        "performanceNote": "No direct performance data available; ad has been running for 3+ weeks (suggests it's working)"
+      },
+      "noticed": "Competitor is running founder-story creative on LinkedIn for 3+ weeks, suggesting positive performance. Angle is personal journey → problem → solution.",
+      "whyItMatters": "Longevity suggests the creative is effective. Founder-story angle is authentic and builds trust, which works well on LinkedIn's professional audience. We could test similar authenticity angles.",
+      "lessonSaved": {
+        "tool": "creative.save_learning",
+        "args": {
+          "title": "Founder-story creative angle performs well on LinkedIn (competitor case)",
+          "lesson": "Competitor's LinkedIn campaign using founder's personal journey (problem → lived experience → solution) has run 3+ weeks, indicating sustained performance. Authenticity and personal narrative resonate with LinkedIn's professional audience. Consider testing founder-story or customer-journey angles for trust-building campaigns, especially for B2B products where credibility matters.",
+          "source": "research",
+          "sourceRef": "https://www.linkedin.com/ad-library/detail/abc",
+          "platform": "meta",
+          "tags": ["founder-story", "authenticity", "linkedin", "b2b", "creative-angle"]
+        }
+      },
+      "reasoning": "Longevity is a proxy for performance. Specific creative angle is reusable. LinkedIn audience context is clear. Actionable for similar campaigns."
+    },
+    {
+      "id": "industry-benchmark-context",
+      "scenario": "Marketing blog reports average SaaS CTR is 1.5% on Meta",
+      "sourceRead": {
+        "url": "https://marketingblog.example/saas-benchmarks-2026",
+        "excerpt": "According to our survey of 200 B2B SaaS companies, the average CTR for Meta Traffic campaigns in 2026 is 1.5%, with top performers achieving 2.5%+.",
+        "retrievedAt": "2026-11-20T09:00:00Z"
+      },
+      "noticed": "Industry benchmark: average SaaS CTR on Meta is 1.5%, top performers hit 2.5%+.",
+      "whyItMatters": "Provides context for evaluating our own campaign performance. If we're hitting 1.5%, we're average; if we're at 1.0%, there's room to improve; if we're at 2.5%, we're performing well.",
+      "lessonSaved": null,
+      "reasoning": "SKIP: Benchmark data is useful context but not actionable on its own. No specific insight into *what* top performers do differently. Wait until we have performance data + specific tactics (like our carousel example), then save the combined insight.",
+      "decision": "skip_save"
+    },
+    {
+      "id": "unverified-tactic",
+      "scenario": "Reddit thread claims 'best time to post ads is 2-4pm EST'",
+      "sourceRead": {
+        "url": "https://reddit.com/r/marketing/comments/xyz/best_ad_timing",
+        "excerpt": "Some user on Reddit claims their ads perform better 2-4pm EST. No data provided, just anecdotal.",
+        "retrievedAt": "2026-11-22T16:00:00Z"
+      },
+      "noticed": "Unverified claim that 2-4pm EST is optimal ad timing, from anonymous Reddit comment with no supporting data.",
+      "whyItMatters": "Could be useful if verified, but currently just speculation. Acting on unverified tactics risks wasting budget.",
+      "lessonSaved": null,
+      "reasoning": "SKIP: No credible source, no data, no verification. Anecdotal claims from random commenters are not learning material. Only save lessons backed by: (1) official platform docs, (2) our own analytics, (3) reputable industry research with methodology, or (4) competitor behavior with longevity evidence.",
+      "decision": "skip_save"
+    },
+    {
+      "id": "platform-feature-launch",
+      "scenario": "Meta announces Advantage+ shopping campaigns",
+      "sourceRead": {
+        "url": "https://www.facebook.com/business/news/advantage-plus-shopping",
+        "excerpt": "Meta launches Advantage+ Shopping campaigns: AI-driven creative and audience optimization for e-commerce. Requires product catalog and pixel. Early tests show 20% lower CPA for shops with 50+ products.",
+        "retrievedAt": "2026-11-10T11:00:00Z"
+      },
+      "noticed": "Meta released Advantage+ Shopping: AI-optimized campaigns for e-commerce, requiring catalog + pixel, with 20% lower CPA for large catalogs (50+ products).",
+      "whyItMatters": "New campaign type could improve e-commerce performance significantly, but has prerequisites (catalog, pixel, product count). Relevant when we have e-commerce goals with established catalogs.",
+      "lessonSaved": {
+        "tool": "creative.save_learning",
+        "args": {
+          "title": "Meta Advantage+ Shopping campaigns: 20% lower CPA for large catalogs",
+          "lesson": "Meta's Advantage+ Shopping campaigns (Nov 2026) use AI for creative and audience optimization. Requirements: product catalog integration, pixel installed, 50+ products for best results. Early data shows ~20% CPA reduction vs manual Shopping campaigns for qualifying shops. Consider for e-commerce goals with established catalogs and conversion tracking. Not suitable for lead-gen or awareness campaigns.",
+          "source": "research",
+          "sourceRef": "https://www.facebook.com/business/news/advantage-plus-shopping",
+          "platform": "meta",
+          "tags": ["advantage-plus", "ecommerce", "ai-optimization", "product-catalog", "new-feature"]
+        }
+      },
+      "reasoning": "New capability with proven impact (20% CPA reduction). Clear prerequisites and use-case fit. Official Meta source. Actionable when prerequisites are met."
+    },
+    {
+      "id": "failed-campaign-lesson",
+      "scenario": "Our campaign with generic stock photos had poor CTR",
+      "sourceRead": {
+        "type": "analytics",
+        "campaignId": "cmp_def456",
+        "metrics": {
+          "ctr": 0.4,
+          "cpc": 1.85,
+          "impressions": 12000,
+          "creative": "Generic office stock photo with text overlay"
+        },
+        "platform": "meta",
+        "audience": "B2B SaaS, 30-55"
+      },
+      "noticed": "Campaign cmp_def456 with generic stock photo creative achieved only 0.4% CTR ($1.85 CPC) for B2B SaaS audience—well below our 1.2% average.",
+      "whyItMatters": "Understanding what DOESN'T work is as valuable as knowing what does. Generic stock photos fail to engage because they look like ads, not authentic content.",
+      "lessonSaved": {
+        "tool": "creative.save_learning",
+        "args": {
+          "title": "Generic stock photos underperform for B2B SaaS (0.4% CTR vs 1.2% avg)",
+          "lesson": "Campaign cmp_def456 using generic office stock photo achieved only 0.4% CTR and $1.85 CPC, 70% below our average performance for B2B SaaS on Meta. Generic stock imagery lacks authenticity and blends into 'ad blindness.' Recommendation: use product screenshots, real customer stories, or authentic team photos instead of generic stock. Avoid: staged corporate handshakes, diverse-but-fake office scenes, obvious stock models.",
+          "source": "campaign_result",
+          "sourceRef": "cmp_def456",
+          "platform": "meta",
+          "tags": ["creative-failure", "stock-photos", "authenticity", "b2b", "anti-pattern"]
+        }
+      },
+      "reasoning": "Negative lessons are valuable—they prevent repeated mistakes. Performance delta is clear (0.4% vs 1.2% baseline). Insight is actionable (avoid generic stock, use authentic visuals). Specific enough to guide future creative."
+    }
+  ],
+  "guidingPrinciples": [
+    "The Brain decides what to read, what to notice, and what to save—these examples show HOW, not WHAT.",
+    "Save lessons that are: (1) verified from credible sources, (2) actionable for future campaigns, (3) specific with context, (4) significant in impact.",
+    "Skip: unverified claims, vague benchmarks without tactics, obvious facts, speculation without data.",
+    "Both successes and failures are learning material—failures prevent repeating mistakes.",
+    "Platform changes (minimums, policies, features) matter because they affect campaign feasibility.",
+    "Creative patterns matter when backed by performance data and sufficient sample size.",
+    "Competitor moves are useful when sustained (longevity = proof) and the tactic is replicable.",
+    "Always include: source, date/context, why it matters, specific action or constraint it creates."
+  ]
+}

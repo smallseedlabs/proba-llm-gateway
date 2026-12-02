@@ -68,7 +68,7 @@ export type ResumeApproval = z.infer<typeof resumeApprovalSchema>;
 
 export const gatewayStepTypeSchema = z.union([
   stepTypeSchema,
-  z.enum(['handle_execution_feedback', 'autonomous_signal']),
+  z.enum(['handle_execution_feedback', 'autonomous_signal', 'autonomous_learning']),
 ]);
 
 export type GatewayStepType = z.infer<typeof gatewayStepTypeSchema>;

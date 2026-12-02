@@ -170,6 +170,23 @@ export interface AuditConfig {
   maxStreamLength: number;
 }
 
+export interface LearningConfig {
+  /** Enable periodic autonomous learning runs. Default: on (except in tests). */
+  enabled: boolean;
+  /** Schedule interval in milliseconds. Default: 86_400_000 (daily). */
+  scheduleMs: number;
+  /** Max web.read calls per learning run. Default: 6. */
+  maxWebReads: number;
+  /** Max creative.save_learning calls per learning run. Default: 5. */
+  maxSaves: number;
+  /** Max USD cost per learning run. Default: 2.0. */
+  maxCostUsd: number;
+  /** Allowlist of URL prefixes the Brain may read (platform docs, reputable industry sources). */
+  allowedSources: readonly string[];
+  /** Path to learning-examples.json (training data showing HOW to learn). */
+  examplesFile: string;
+}
+
 export interface GatewayServiceConfig {
   env: RuntimeEnv;
   logLevel: string;
@@ -190,4 +207,5 @@ export interface GatewayServiceConfig {
   admin: AdminConfig;
   audit: AuditConfig;
   runStoreDir: string;
+  learning: LearningConfig;
 }

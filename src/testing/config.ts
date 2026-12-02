@@ -86,6 +86,15 @@ export function testConfig(overrides: Partial<GatewayServiceConfig> = {}): Gatew
       maxStreamLength: 0,
     },
     runStoreDir: '',
+    learning: {
+      enabled: false,
+      scheduleMs: 86_400_000,
+      maxWebReads: 6,
+      maxSaves: 5,
+      maxCostUsd: 2.0,
+      allowedSources: [],
+      examplesFile: 'config/learning-examples.json',
+    },
     ...overrides,
   };
 }
