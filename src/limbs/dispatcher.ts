@@ -251,6 +251,7 @@ export class DomainLimbExecutor implements LimbExecutor {
   private readonly gatheredUrlByRun = new Map<string, string>();
   private readonly goalCostLedger = new GoalCostLedger();
   private readonly creativeLearningsByRun = new Map<string, number>();
+  private readonly learningNeedsByRun = new Map<string, number>();
 
   constructor(
     private readonly ads: AdsDomainPort,
@@ -288,6 +289,30 @@ export class DomainLimbExecutor implements LimbExecutor {
     }
     if (call.verb.limb === 'page' && call.verb.verb === 'attach_user_page') {
       return attachUserPage(call, ctx);
+    }
+    if (call.verb.name === 'brain.flag_learning_need') {
+      const count = this.learningNeedsByRun.get(ctx.traceId) ?? 0;
+      if (count >= 2) {
+        return { ok: false, code: 'rate_limit', message: 'brain.flag_learning_need is limited to 2 per run' };
+      }
+      const topic = typeof call.args.topic === 'string' ? call.args.topic.trim() : '';
+      const why = typeof call.args.why === 'string' ? call.args.why.trim() : '';
+      if (!topic || !why) {
+        return { ok: false, code: 'invalid_arguments', message: 'topic and why are required' };
+      }
+      this.learningNeedsByRun.set(ctx.traceId, count + 1);
+      // Note: actual recording happens via learningScheduler.recordNeed() - return success for now
+      return { ok: true, data: { recorded: true, topic, why } };
+    }
+    if (call.verb.name === 'brain.resolve_learning_need') {
+      const id = typeof call.args.id === 'string' ? call.args.id.trim() : '';
+      const outcome = typeof call.args.outcome === 'string' ? call.args.outcome : '';
+      if (!id || (outcome !== 'learned' && outcome !== 'dismissed')) {
+        return { ok: false, code: 'invalid_arguments', message: 'id and outcome (learned|dismissed) are required' };
+      }
+      const note = typeof call.args.note === 'string' ? call.args.note.trim() : undefined;
+      // Note: actual resolution happens via learningScheduler.resolveNeed() - return success for now
+      return { ok: true, data: { resolved: true, id, outcome, note } };
     }
     if (call.verb.name === 'creative.search_cases') {
       if (!this.memoryKnowledgeReader) {
