@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { checkCreativeDraft, DEFAULT_CREATIVE_RULES } from './creative-draft.js';
-import { DEFAULT_PLAN_RULES as DEFAULT_PLAN_RULES_FOR_TEST } from './plan-sections.js';
+import { clipAtWordBoundary, DEFAULT_PLAN_RULES as DEFAULT_PLAN_RULES_FOR_TEST, EVIDENCE_DECISION_MAX } from './plan-sections.js';
 import { creativeRulesFrom, loadGuardrails, NO_GUARDRAILS } from '../guardrails/guardrails.js';
 import { testConfig } from '../testing/config.js';
 
@@ -207,6 +207,30 @@ describe('plan grounding (evidence + confidence)', () => {
       ).toMatchObject({ ok: true, draft: { plan: { evidence: [{ ref }] } } });
     }
   });
+  it('keeps a long evidence decision title intact, or clips on a word boundary with an ellipsis', () => {
+    const full = 'Claim-free, understated copy instead of invented metrics';
+    expect(full.length).toBeGreaterThan(40);
+    const r = checkCreativeDraft(
+      { ...ok, plan: { ...plan, confidence: 'medium', evidence: [{ decision: full, source: 'research', ref: 'f1' }] } },
+      base
+    );
+    expect(r.ok).toBe(true);
+    if (!r.ok) return;
+    const decision = r.draft.plan?.evidence?.[0]?.decision ?? '';
+    expect(decision.length).toBeLessThanOrEqual(EVIDENCE_DECISION_MAX);
+    expect(decision).not.toMatch(/instead of $/);
+    expect(decision === full || decision.endsWith('…')).toBe(true);
+    if (decision.endsWith('…')) {
+      expect(decision.slice(0, -1)).not.toMatch(/\s$/);
+    }
+
+    const over = 'Specifics over hype in the hook and throughout the first line of body copy without inventing claims';
+    const clipped = clipAtWordBoundary(over, 40);
+    expect(clipped.endsWith('…')).toBe(true);
+    expect(clipped.length).toBeLessThanOrEqual(41);
+    expect(clipped).toBe('Specifics over hype in the hook and…');
+  });
+
   it('a plan with no evidence must say its confidence is low (and defaults to low)', () => {
     expect(checkCreativeDraft({ ...ok, plan: { ...plan, confidence: 'high' } }, base).ok).toBe(false);
     expect(checkCreativeDraft({ ...ok, plan }, base)).toMatchObject({ ok: true, draft: { plan: { confidence: 'low' } } });

@@ -396,6 +396,20 @@ function capsText(caps: GoalSpendCaps): string {
   return [caps.dailyCap ? `${caps.dailyCap}/day` : '', caps.lifetimeCap ? `${caps.lifetimeCap} total` : ''].filter(Boolean).join(' and ');
 }
 
+/** Max length of a plan.evidence decision title shown on the card. */
+export const EVIDENCE_DECISION_MAX = 80;
+
+/** Trim to max chars, cutting on a word boundary and adding an ellipsis. */
+export function clipAtWordBoundary(text: string, max: number): string {
+  const t = text.trim();
+  if (t.length <= max) return t;
+  const cut = t.slice(0, max);
+  const sp = cut.lastIndexOf(' ');
+  const minKeep = Math.min(24, Math.floor(max / 2));
+  const base = (sp >= minKeep ? cut.slice(0, sp) : cut).replace(/[,:;.-]+$/u, '').trimEnd();
+  return `${base}…`;
+}
+
 /**
  * Grounding invariant (not a marketing rule): research refs must be accepted findings of this goal and example refs
  * must be examples present in this run's context; a plan with no evidence at all must say its confidence is low.
@@ -427,7 +441,7 @@ function checkGrounding(
       if (e.source === 'example' && exampleIds && !exampleIds.includes(ref)) {
         return { ok: false, reason: `plan.evidence cites example ${ref.slice(0, 40)}, which is not in this run's context; cite an example id from the context or drop it` };
       }
-      evidence.push({ decision: e.decision.trim().slice(0, 40), source: e.source, ref: ref.slice(0, 120), ...(typeof e.note === 'string' && e.note.trim() ? { note: e.note.trim().slice(0, 200) } : {}) });
+      evidence.push({ decision: clipAtWordBoundary(e.decision, EVIDENCE_DECISION_MAX), source: e.source, ref: ref.slice(0, 120), ...(typeof e.note === 'string' && e.note.trim() ? { note: e.note.trim().slice(0, 200) } : {}) });
     }
   }
   if (evidence.length === 0 && confidence !== undefined && confidence !== 'low') {
