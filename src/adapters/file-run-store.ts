@@ -3,6 +3,22 @@ import { closeSync, fsyncSync, openSync, writeSync } from 'node:fs';
 import { join } from 'node:path';
 import type { RunRecord, RunStore } from '../ports/run-store.js';
 
+/** Known non-run filenames that may appear under the runs directory. */
+const NON_RUN_JSON_FILES = new Set(['learning-state.json']);
+
+function isValidRunRecord(value: unknown): value is RunRecord {
+  if (!value || typeof value !== 'object') return false;
+  const record = value as Partial<RunRecord>;
+  return (
+    typeof record.key === 'string' &&
+    record.key.length > 0 &&
+    typeof record.runId === 'string' &&
+    record.runId.length > 0 &&
+    Array.isArray(record.events) &&
+    Array.isArray(record.publishedEventIds)
+  );
+}
+
 /**
  * Local file outbox, analogous to proba-llm's turn store. Not a shared store:
  * Swarm replicas must stay 1 on one node labeled proba.gateway=true or a
@@ -17,19 +33,13 @@ export class FileRunStore implements RunStore {
   }
 
   async get(key: string): Promise<RunRecord | undefined> {
-    try {
-      const raw = await readFile(this.pathOf(key), 'utf8');
-      return JSON.parse(raw) as RunRecord;
-    } catch (err) {
-      if ((err as NodeJS.ErrnoException).code === 'ENOENT') return undefined;
-      throw err;
-    }
+    return this.readRunFile(this.pathOf(key), `${key}.json`);
   }
 
   async getByRunId(runId: string): Promise<RunRecord | undefined> {
     const names = await this.jsonNames();
     for (const name of names) {
-      const record = await this.get(name.slice(0, -5));
+      const record = await this.readRunFile(join(this.dir, name), name);
       if (record?.runId === runId) return record;
     }
     return undefined;
@@ -68,7 +78,7 @@ export class FileRunStore implements RunStore {
     const names = await this.jsonNames();
     const out: RunRecord[] = [];
     for (const name of names) {
-      const record = await this.get(name.slice(0, -5));
+      const record = await this.readRunFile(join(this.dir, name), name);
       if (record && record.events.some((e) => !record.publishedEventIds.includes(e.eventId))) out.push(record);
     }
     return out;
@@ -87,9 +97,34 @@ export class FileRunStore implements RunStore {
     // files persist
   }
 
+  private async readRunFile(path: string, label: string): Promise<RunRecord | undefined> {
+    if (NON_RUN_JSON_FILES.has(label)) return undefined;
+    try {
+      const raw = await readFile(path, 'utf8');
+      let parsed: unknown;
+      try {
+        parsed = JSON.parse(raw);
+      } catch {
+        console.warn(`[file-run-store] skipping invalid JSON file: ${label}`);
+        return undefined;
+      }
+      if (!isValidRunRecord(parsed)) {
+        console.warn(`[file-run-store] skipping non-run file: ${label}`);
+        return undefined;
+      }
+      return parsed;
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code === 'ENOENT') return undefined;
+      console.warn(`[file-run-store] skipping unreadable run file: ${label}`, err);
+      return undefined;
+    }
+  }
+
   private async jsonNames(): Promise<string[]> {
     try {
-      return (await readdir(this.dir)).filter((name) => name.endsWith('.json'));
+      return (await readdir(this.dir)).filter(
+        (name) => name.endsWith('.json') && !NON_RUN_JSON_FILES.has(name)
+      );
     } catch (err) {
       if ((err as NodeJS.ErrnoException).code === 'ENOENT') return [];
       throw err;
