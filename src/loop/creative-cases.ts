@@ -32,7 +32,8 @@ export interface CreativeCaseSituationInput {
   audience: string;
   goal: string;
   platform: string;
-  proofAvailable: boolean;
+  /** Free-text proof/evidence note (e.g. "customer reviews", "none"). */
+  proofAvailable: string;
 }
 
 function buildCaseQuery(ctx: CreativeCaseContext): string {
@@ -63,7 +64,8 @@ function formatSituation(sit: import('../adapters/memory-knowledge.js').Creative
   parts.push(`targeting ${sit.audience}`);
   parts.push(`goal: ${sit.goal}`);
   parts.push(`${sit.platform} ads`);
-  if (!sit.proofAvailable) parts.push('limited proof');
+  parts.push(`proof: ${sit.proofAvailable}`);
+  if (/^none\b/i.test(sit.proofAvailable)) parts.push('limited proof');
   return parts.join(', ');
 }
 

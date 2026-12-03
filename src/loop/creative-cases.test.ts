@@ -20,7 +20,7 @@ function mockCase(overrides: Partial<CreativeCaseEntry> = {}): CreativeCaseEntry
       audience: 'developers',
       goal: 'traffic',
       platform: 'reddit',
-      proofAvailable: true,
+      proofAvailable: 'product demos',
     },
     weakExample: 'Our platform is the best solution for your needs',
     strongExample: 'Deploy to prod in 10 minutes, not 10 days',
@@ -88,7 +88,7 @@ describe('creative cases: fail-soft invariants', () => {
         audience: 'users',
         goal: 'traffic',
         platform: 'meta',
-        proofAvailable: false,
+        proofAvailable: 'none',
       },
       weakExample: null,
       strongExample: 'Strong copy',
@@ -113,6 +113,36 @@ describe('creative cases: fail-soft invariants', () => {
     const formatted = formatCasesForBrief([mockCase()]);
     expect(formatted).toContain(CREATIVE_CORE_PRINCIPLES);
     expect(formatted).toContain('creative cases');
+    expect(formatted).toContain('proof: product demos');
+  });
+
+  it('parse/transport failure sets error so callers must not record a no-matching-cases need', async () => {
+    const reader: MemoryKnowledgeReader = {
+      searchCreativeCases: vi.fn().mockRejectedValue(new Error('creative case search parse failed: missing case object')),
+      readPlatformMinimums: vi.fn(),
+    };
+    const result = await fetchRelevantCases(
+      reader,
+      { goalText: 'x', researchFindings: '', platform: 'meta' },
+      undefined,
+      { warn: () => {} }
+    );
+    expect(result.cases).toEqual([]);
+    expect(result.error).toBeTruthy();
+    // Mirrors run-loop gate: only record when empty AND no error.
+    const shouldRecordNeed = result.cases.length === 0 && !result.error;
+    expect(shouldRecordNeed).toBe(false);
+  });
+
+  it('true empty hit list has no error (eligible for no-matching-cases need)', async () => {
+    const reader: MemoryKnowledgeReader = {
+      searchCreativeCases: vi.fn().mockResolvedValue([]),
+      readPlatformMinimums: vi.fn(),
+    };
+    const result = await fetchRelevantCases(reader, { goalText: 'x', researchFindings: '' });
+    expect(result.cases).toEqual([]);
+    expect(result.error).toBeUndefined();
+    expect(result.cases.length === 0 && !result.error).toBe(true);
   });
 });
 

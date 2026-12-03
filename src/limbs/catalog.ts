@@ -656,7 +656,12 @@ export const VERB_CATALOG: readonly VerbDefinition[] = [
             audience: { type: 'string', minLength: 2, maxLength: 100, description: 'Target audience (e.g. "developers")' },
             goal: { type: 'string', minLength: 2, maxLength: 100, description: 'Campaign goal (e.g. "traffic", "signups")' },
             platform: { type: 'string', minLength: 2, maxLength: 50, description: 'Ad platform (e.g. "reddit", "meta")' },
-            proofAvailable: { type: 'boolean', description: 'Whether proof/evidence was available' },
+            proofAvailable: {
+              type: 'string',
+              minLength: 1,
+              maxLength: 100,
+              description: 'What proof/evidence exists, e.g. "customer reviews", or "none"',
+            },
           },
           description: 'Context where this case applies',
         },

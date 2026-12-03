@@ -333,7 +333,9 @@ export async function runBoundedLoop(
             })
           );
         }
-        if (retrieval.cases.length === 0 && deps.learningNeeds) {
+        // Only flag a learning need when memory truly returned an empty hit list.
+        // Parse/transport failures set retrieval.error and must not look like "no matching cases".
+        if (retrieval.cases.length === 0 && !retrieval.error && deps.learningNeeds) {
           const topic = [
             'No matching creative cases',
             caseContext.platform ? `for ${caseContext.platform}` : '',
