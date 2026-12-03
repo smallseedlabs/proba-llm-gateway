@@ -535,6 +535,7 @@ describe('DomainLimbExecutor platform minimums knowledge write-back', () => {
           minDailyBudget: 0.78,
           objective: 'LINK_CLICKS',
           source: 'platform_api',
+          asOf: '2026-11-29T10:00:00.000Z',
           ttlSeconds: 86_400,
         },
       ])
@@ -548,8 +549,11 @@ describe('DomainLimbExecutor platform minimums knowledge write-back', () => {
           'Content-Type': 'application/json',
           Authorization: 'Bearer svc-token',
         }),
+        body: expect.stringContaining('"asOf":"2026-11-29T10:00:00.000Z"'),
       })
     );
+    const firstBody = JSON.parse(String((fetchMock.mock.calls[0]?.[1] as RequestInit | undefined)?.body ?? '{}'));
+    expect(firstBody).not.toHaveProperty('workspaceId');
 
     await expect(
       writer.writePlatformMinimums([
@@ -559,6 +563,7 @@ describe('DomainLimbExecutor platform minimums knowledge write-back', () => {
           minDailyBudget: 0.78,
           objective: 'LINK_CLICKS',
           source: 'platform_api',
+          asOf: '2026-11-29T10:00:00.000Z',
           ttlSeconds: 86_400,
         },
       ])
@@ -598,6 +603,101 @@ describe('creative tools invariants', () => {
     if (res.ok) expect((res.data as { cases: unknown[] }).cases).toEqual([]);
   });
 
+  it('creative.save_learning sends proofAvailable as a string on the write path', async () => {
+    const writeCreativeCase = vi.fn().mockResolvedValue({ id: 'case-str' });
+    const executor = new DomainLimbExecutor(
+      { execute: vi.fn() } as never,
+      await acceptedResearchRuntime(),
+      {},
+      { writePlatformMinimums: vi.fn(), writeCreativeCase }
+    );
+    const verb = verbByName('creative.save_learning')!;
+    const res = await executor.execute(
+      {
+        callId: 'c-str',
+        verb,
+        args: {
+          title: 'String proof case',
+          situation: {
+            businessType: 'B2B SaaS',
+            audience: 'developers',
+            goal: 'traffic',
+            platform: 'reddit',
+            proofAvailable: '  customer reviews  ',
+          },
+          strong_example: 'Strong copy here',
+          why_it_works: 'Why it works',
+          principles: ['principle1'],
+        },
+        idempotencyKey: 'k-str',
+      },
+      {
+        workspaceId: 'seedbed',
+        userId: TEST_USER_ID,
+        goalId: TEST_GOAL_ID,
+        threadId: TEST_THREAD_ID,
+        traceId: 'trace-str-proof',
+        signal: new AbortController().signal,
+        approval: { status: 'granted', resume: { askId: 'a-str', choice: 'approve' } },
+        domainState: {},
+      }
+    );
+    expect(res.ok).toBe(true);
+    expect(writeCreativeCase).toHaveBeenCalledWith(
+      expect.objectContaining({
+        situation: expect.objectContaining({ proofAvailable: 'customer reviews' }),
+      }),
+      expect.any(AbortSignal)
+    );
+  });
+
+  it('creative.save_learning converts legacy boolean proofAvailable on the write path', async () => {
+    const writeCreativeCase = vi.fn().mockResolvedValue({ id: 'case-bool' });
+    const executor = new DomainLimbExecutor(
+      { execute: vi.fn() } as never,
+      await acceptedResearchRuntime(),
+      {},
+      { writePlatformMinimums: vi.fn(), writeCreativeCase }
+    );
+    const verb = verbByName('creative.save_learning')!;
+    await executor.execute(
+      {
+        callId: 'c-bool',
+        verb,
+        args: {
+          title: 'Bool proof case',
+          situation: {
+            businessType: 'B2B SaaS',
+            audience: 'developers',
+            goal: 'traffic',
+            platform: 'reddit',
+            proofAvailable: true,
+          },
+          strong_example: 'Strong copy here',
+          why_it_works: 'Why it works',
+          principles: ['principle1'],
+        },
+        idempotencyKey: 'k-bool',
+      },
+      {
+        workspaceId: 'seedbed',
+        userId: TEST_USER_ID,
+        goalId: TEST_GOAL_ID,
+        threadId: TEST_THREAD_ID,
+        traceId: 'trace-bool-proof',
+        signal: new AbortController().signal,
+        approval: { status: 'granted', resume: { askId: 'a-bool', choice: 'approve' } },
+        domainState: {},
+      }
+    );
+    expect(writeCreativeCase).toHaveBeenCalledWith(
+      expect.objectContaining({
+        situation: expect.objectContaining({ proofAvailable: 'available' }),
+      }),
+      expect.any(AbortSignal)
+    );
+  });
+
   it('creative.save_learning enforces rate limit of 3 per run', async () => {
     const writeCreativeCase = vi.fn().mockResolvedValue({ id: 'case-123' });
     const executor = new DomainLimbExecutor(
@@ -615,7 +715,7 @@ describe('creative tools invariants', () => {
         audience: 'developers',
         goal: 'traffic',
         platform: 'reddit',
-        proofAvailable: true,
+        proofAvailable: 'customer reviews',
       },
       weak_example: 'Weak copy here',
       strong_example: 'Strong copy here',
@@ -670,7 +770,7 @@ describe('creative tools invariants', () => {
             audience: 'users',
             goal: 'traffic',
             platform: 'meta',
-            proofAvailable: false,
+            proofAvailable: 'none',
           },
           strong_example: 'Strong',
           why_it_works: 'Why',

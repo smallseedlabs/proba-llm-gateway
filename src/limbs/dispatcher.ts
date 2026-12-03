@@ -404,7 +404,13 @@ export class DomainLimbExecutor implements LimbExecutor {
       const goal = typeof situationRaw.goal === 'string' ? situationRaw.goal.trim() : '';
       const platform = typeof situationRaw.platform === 'string' ? situationRaw.platform.trim() : '';
       const stage = typeof situationRaw.stage === 'string' && situationRaw.stage.trim() ? situationRaw.stage.trim() : null;
-      const proofAvailable = typeof situationRaw.proofAvailable === 'boolean' ? situationRaw.proofAvailable : false;
+      let proofAvailable = 'none';
+      if (typeof situationRaw.proofAvailable === 'string') {
+        const trimmed = situationRaw.proofAvailable.trim().slice(0, 100);
+        proofAvailable = trimmed || 'none';
+      } else if (typeof situationRaw.proofAvailable === 'boolean') {
+        proofAvailable = situationRaw.proofAvailable ? 'available' : 'none';
+      }
       
       if (!title || !businessType || !audience || !goal || !platform || !strong || !why || principles.length === 0) {
         return { ok: false, code: 'invalid_arguments', message: 'All required fields must be non-empty' };
@@ -916,7 +922,10 @@ export class DomainLimbExecutor implements LimbExecutor {
           platform: lc.platform,
           currency: lc.currency,
           minDailyBudget: lc.value,
+          // memory-api requires objective + asOf; use the refused field name and observation time.
+          objective: lc.field,
           source: 'platform_error' as const,
+          asOf: lc.observedAt,
           observedAt: lc.observedAt,
           ttlSeconds: 604_800, // 7 days for platform_error constraints
           workspaceId: ctx.workspaceId,
