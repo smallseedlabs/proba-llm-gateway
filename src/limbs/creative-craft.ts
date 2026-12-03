@@ -46,7 +46,7 @@ export function checkCreativeCraft(input: CraftInput): CraftCheck {
   if (input.platform !== 'reddit' && headline.length > META_HEADLINE_MAX) {
     return {
       ok: false,
-      reason: `the Meta headline is ${headline.length} characters; keep it to ${META_HEADLINE_MAX} or fewer so it is not cut off`,
+      reason: `the Meta headline "${headline}" is ${headline.length} characters, ${headline.length - META_HEADLINE_MAX} over the ${META_HEADLINE_MAX} limit, so Meta would cut it off. Resend it rewritten with fewer words (resending the same headline will fail again)`,
     };
   }
   if (endsMidSentence(body) || endsMidSentence(headline)) {
