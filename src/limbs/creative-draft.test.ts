@@ -156,27 +156,40 @@ describe('plan card sections (targeting + defaults)', () => {
 });
 
 describe('multi-platform plan cells', () => {
+  const withReddit = { ...ok, variants: [{ platform: 'reddit', headline: 'Why AI pilots stall', body: 'Ops teams: what happens to your AI pilot once the demo ends?', ctaType: 'LEARN_MORE' }] };
   const cells = [{ platform: 'meta', dailyBudget: 5 }, { platform: 'reddit', dailyBudget: 5 }];
   it('accepts one cell per platform, summing to dailyBudget', () => {
-    const r = checkCreativeDraft({ ...ok, plan: { platform: 'meta', successMetric: 'clicks', dailyBudget: 10, cells } }, base);
+    const r = checkCreativeDraft({ ...withReddit, plan: { platform: 'meta', successMetric: 'clicks', dailyBudget: 10, cells } }, base);
     expect(r).toMatchObject({ ok: true, draft: { plan: { dailyBudget: 10, cells } } });
     // dailyBudget defaults to the cell total
-    expect(checkCreativeDraft({ ...ok, plan: { platform: 'meta', successMetric: 'clicks', cells } }, base)).toMatchObject({ ok: true, draft: { plan: { dailyBudget: 10 } } });
+    expect(checkCreativeDraft({ ...withReddit, plan: { platform: 'meta', successMetric: 'clicks', cells } }, base)).toMatchObject({ ok: true, draft: { plan: { dailyBudget: 10 } } });
   });
   it('accepts a cell under 5/day, and refuses a sum that is not the total and a primary platform outside the cells', () => {
     const plan = { platform: 'meta', successMetric: 'clicks' };
-    expect(checkCreativeDraft({ ...ok, plan: { ...plan, cells: [cells[0], { platform: 'reddit', dailyBudget: 3 }], dailyBudget: 8 } }, base).ok).toBe(true);
-    expect(checkCreativeDraft({ ...ok, plan: { ...plan, dailyBudget: 12, cells } }, base).ok).toBe(false);
-    expect(checkCreativeDraft({ ...ok, plan: { ...plan, cells: [{ platform: 'reddit', dailyBudget: 5 }] } }, base).ok).toBe(false);
+    expect(checkCreativeDraft({ ...withReddit, plan: { ...plan, cells: [cells[0], { platform: 'reddit', dailyBudget: 3 }], dailyBudget: 8 } }, base).ok).toBe(true);
+    expect(checkCreativeDraft({ ...withReddit, plan: { ...plan, dailyBudget: 12, cells } }, base).ok).toBe(false);
+    expect(checkCreativeDraft({ ...withReddit, plan: { ...plan, cells: [{ platform: 'reddit', dailyBudget: 5 }] } }, base).ok).toBe(false);
+  });
+  it('refuses a plan that runs on another platform with no copy written for it', () => {
+    const r = checkCreativeDraft({ ...ok, plan: { platform: 'meta', successMetric: 'clicks', cells } }, base);
+    expect(r).toMatchObject({ ok: false, reason: expect.stringContaining('no copy written for it') });
+  });
+  it('checks variants like the main copy: no repeat of the primary platform, banned phrases or unsupported claims', () => {
+    const p = { platform: 'meta', successMetric: 'clicks', cells };
+    const v = (x: object) => checkCreativeDraft({ ...ok, plan: p, variants: [{ platform: 'reddit', headline: 'Why AI pilots stall', body: 'What happens to your AI pilot once the demo ends?', ...x }] }, base);
+    expect(v({})).toMatchObject({ ok: true, draft: { variants: [{ platform: 'reddit', headline: 'Why AI pilots stall' }] } });
+    expect(v({ platform: 'meta' }).ok).toBe(false);
+    expect(v({ body: 'Used by 500 teams and trusted by leaders.' }).ok).toBe(false);
+    expect(v({ body: 'See https://elsewhere.example/x for more' }).ok).toBe(false);
   });
   it('caps apply to the total across cells', () => {
     const planRules = { ...DEFAULT_PLAN_RULES_FOR_TEST, spendCaps: { dailyCap: 8 } };
-    const r = checkCreativeDraft({ ...ok, plan: { platform: 'meta', successMetric: 'clicks', dailyBudget: 10, cells } }, { ...base, planRules });
+    const r = checkCreativeDraft({ ...withReddit, plan: { platform: 'meta', successMetric: 'clicks', dailyBudget: 10, cells } }, { ...base, planRules });
     expect(r).toMatchObject({ ok: false, reason: expect.stringContaining('above the daily cap 8') });
   });
   it('a Reddit cell on an Instagram destination is allowed (the platform decides; a rejection pauses only that cell)', () => {
     const ig = { ...base, userLandingPageUrl: 'https://www.instagram.com/reel/abc/' };
-    expect(checkCreativeDraft({ ...ok, plan: { platform: 'meta', successMetric: 'clicks', cells } }, ig).ok).toBe(true);
+    expect(checkCreativeDraft({ ...withReddit, plan: { platform: 'meta', successMetric: 'clicks', cells } }, ig).ok).toBe(true);
   });
 });
 
@@ -206,6 +219,11 @@ describe('plan grounding (evidence + confidence)', () => {
         )
       ).toMatchObject({ ok: true, draft: { plan: { evidence: [{ ref }] } } });
     }
+  });
+  it('refuses an evidence title over the limit so the brain rewrites it whole, never cutting it', () => {
+    const long = 'Claim-free, problem-first copy instead of invented metrics because the research shows nothing measured';
+    const r = checkCreativeDraft({ ...ok, plan: { ...plan, confidence: 'medium', evidence: [{ decision: long, source: 'research', ref: 'f1' }] } }, base);
+    expect(r).toMatchObject({ ok: false, reason: expect.stringContaining('short whole phrase') });
   });
   it('keeps a long evidence decision title intact, or clips on a word boundary with an ellipsis', () => {
     const full = 'Claim-free, understated copy instead of invented metrics';

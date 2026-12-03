@@ -74,6 +74,16 @@ export type ResearchArtifact = z.infer<typeof researchArtifactSchema>;
  * the structured post from this and then uses the returned post id for the ad.
  * Never model-authored: the catalog does not list `creative` as a tool arg.
  */
+/** Operator-approved copy for one platform; replaces the main headline/body/CTA when the campaign is created on that platform. */
+export const approvedCreativeVariantSchema = z
+  .object({
+    platform: z.enum(['meta', 'reddit']),
+    headline: z.string().min(1).max(300),
+    body: z.string().min(1).max(40_000),
+    ctaType: z.string().min(1).max(64).optional(),
+  })
+  .strict();
+
 export const approvedCreativeSchema = z.union([
   z
     .object({
@@ -84,6 +94,7 @@ export const approvedCreativeSchema = z.union([
       videoUrl: z.string().min(1).max(2048).optional(),
       ctaType: z.string().min(1).max(64).optional(),
       visualBrief: z.string().min(1).max(2000).optional(),
+      variants: z.array(approvedCreativeVariantSchema).max(3).optional(),
     })
     .strict(),
   z
@@ -96,6 +107,7 @@ export const approvedCreativeSchema = z.union([
       videoUrl: z.string().min(1).max(2048).optional(),
       ctaType: z.string().min(1).max(64).optional(),
       visualBrief: z.string().min(1).max(2000).optional(),
+      variants: z.array(approvedCreativeVariantSchema).max(3).optional(),
     })
     .strict(),
 ]);

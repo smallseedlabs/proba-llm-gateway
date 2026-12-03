@@ -49,6 +49,13 @@ export const DEFAULT_CREATIVE_RULES: CreativeRules = Object.freeze({
   bannedPhrases: LOCKED_BANNED_PHRASES,
 });
 
+export interface DraftVariant {
+  platform: 'meta' | 'reddit';
+  headline: string;
+  body: string;
+  ctaType?: NonNullable<CheckedDraft['ctaType']>;
+}
+
 export interface DraftClaim {
   text: string;
   findingId: string;
@@ -70,6 +77,8 @@ export interface CheckedDraft {
   /** Short creative art-direction note describing the visual composition. */
   visualBrief?: string;
   claims: DraftClaim[];
+  /** Platform-native copy for every other platform in the plan; the top-level headline/body is plan.platform's. */
+  variants?: DraftVariant[];
   rationale?: string;
   researchArtifactId: string;
   researchVersion: number;
@@ -148,6 +157,57 @@ function hostOf(value: string): string | undefined {
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+const ALLOWED_CTA_TYPES = new Set(['LEARN_MORE', 'WATCH_NOW', 'VIEW_MORE', 'SIGN_UP', 'SHOP_NOW', 'GET_QUOTE', 'DOWNLOAD', 'SUBSCRIBE', 'APPLY_NOW']);
+
+/**
+ * Per-platform copy. Invariants only: every platform the plan runs on has its own copy (never one creative cloned across
+ * platforms), and each variant meets the same limits as the primary copy (banned phrases, own-domain URLs, cited claims and
+ * offers, headline length, no mid-sentence ending). Whether the copy is GOOD for that platform is the critique pass's call.
+ */
+function checkVariants(
+  raw: unknown,
+  ctx: { primaryPlatform: string | undefined; cellPlatforms: readonly string[]; rules: CreativeRules; userHost: string | undefined; claimed: boolean }
+): { ok: true; variants: DraftVariant[] } | { ok: false; reason: string } {
+  const list = raw === undefined ? [] : raw;
+  if (!Array.isArray(list) || list.length > 3) return { ok: false, reason: 'variants must be an array of at most 3 {platform, headline, body, ctaType?}' };
+  const out: DraftVariant[] = [];
+  for (const v of list) {
+    if (!isRecord(v) || (v.platform !== 'meta' && v.platform !== 'reddit') || typeof v.headline !== 'string' || typeof v.body !== 'string') {
+      return { ok: false, reason: 'each variant needs platform (meta|reddit), headline and body' };
+    }
+    const platform = v.platform;
+    if (platform === ctx.primaryPlatform || out.some((o) => o.platform === platform)) {
+      return { ok: false, reason: `variants[].platform "${platform}" duplicates another copy; the top-level headline/body is already ${ctx.primaryPlatform ?? 'the primary'} copy, variants are for the other platforms` };
+    }
+    const headline = v.headline.trim();
+    const body = v.body.trim();
+    if (!headline || headline.length > ctx.rules.maxHeadlineChars || !body || body.length > ctx.rules.maxBodyChars) {
+      return { ok: false, reason: `variant ${platform}: headline must be 1-${ctx.rules.maxHeadlineChars} and body 1-${ctx.rules.maxBodyChars} characters` };
+    }
+    const text = `${headline}\n${body}`;
+    const banned = ctx.rules.bannedPhrases.filter((phrase) => phraseHit(text, phrase));
+    if (banned.length > 0) return { ok: false, reason: `variant ${platform} uses banned phrases (${banned.slice(0, 5).map((p) => `"${p}"`).join(', ')}); rewrite without them` };
+    if (urlsIn(text).some((u) => hostOf(u) !== ctx.userHost)) {
+      return { ok: false, reason: `variant ${platform} links somewhere other than the operator-entered landing page; remove other URLs` };
+    }
+    if ((hasClaimLanguage(text) || hasOfferLanguage(text)) && !ctx.claimed) {
+      return { ok: false, reason: `variant ${platform} makes factual claims or offers without citing accepted research findings in claims[]; cite them or remove them` };
+    }
+    const craft = checkCreativeCraft({ headline, body, platform });
+    if (!craft.ok) return { ok: false, reason: `variant ${platform}: ${craft.reason}` };
+    const cta = typeof v.ctaType === 'string' && ALLOWED_CTA_TYPES.has(v.ctaType) ? (v.ctaType as DraftVariant['ctaType']) : undefined;
+    out.push({ platform, headline, body, ...(cta ? { ctaType: cta } : {}) });
+  }
+  const missing = [...new Set(ctx.cellPlatforms)].filter((p) => p !== ctx.primaryPlatform && !out.some((o) => o.platform === p));
+  if (missing.length > 0) {
+    return {
+      ok: false,
+      reason: `the plan runs on ${missing.join(', ')} too, but there is no copy written for it; add variants: [{platform, headline, body, ctaType}] with that platform's own native copy instead of reusing the ${ctx.primaryPlatform ?? 'primary'} copy`,
+    };
+  }
+  return { ok: true, variants: out };
 }
 
 export function checkCreativeDraft(raw: Record<string, unknown>, input: DraftCheckInput): DraftCheck {
@@ -306,6 +366,14 @@ export function checkCreativeDraft(raw: Record<string, unknown>, input: DraftChe
     platform: plan.plan?.platform,
   });
   if (!craft.ok) return { ok: false, code: 'creative_invalid', reason: craft.reason };
+  const variants = checkVariants(raw.variants, {
+    primaryPlatform: plan.plan?.platform,
+    cellPlatforms: (plan.plan?.cells ?? []).filter((c) => c.stage !== 2).map((c) => c.platform),
+    rules,
+    userHost,
+    claimed: claims.length > 0,
+  });
+  if (!variants.ok) return { ok: false, code: 'creative_invalid', reason: variants.reason };
   const rationale = typeof raw.rationale === 'string' && raw.rationale.trim() ? raw.rationale.trim().slice(0, 1000) : undefined;
   const imageSource: CheckedDraft['imageSource'] = imageUrl ? (isTrustedMediaHost(imageUrl) ? 'generated' : 'landing_page') : undefined;
   if (rationale && promisesNewImage(rationale) && imageSource !== 'generated') {
@@ -349,6 +417,7 @@ export function checkCreativeDraft(raw: Record<string, unknown>, input: DraftChe
       ...(ctaType ? { ctaType } : {}),
       ...(visualBrief ? { visualBrief } : {}),
       claims,
+      ...(variants.variants.length > 0 ? { variants: variants.variants } : {}),
       ...(rationale ? { rationale } : {}),
       researchArtifactId: input.research.artifactId,
       researchVersion: input.research.version,

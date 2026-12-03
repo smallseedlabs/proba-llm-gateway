@@ -431,6 +431,9 @@ function checkGrounding(
       if (!isRecord(e) || typeof e.decision !== 'string' || !e.decision.trim() || typeof e.ref !== 'string' || !e.ref.trim()) {
         return { ok: false, reason: 'each plan.evidence entry needs decision, source (example|research|metrics) and ref' };
       }
+      if (e.decision.trim().length > EVIDENCE_DECISION_MAX) {
+        return { ok: false, reason: `plan.evidence decision "${clipAtWordBoundary(e.decision, 40)}" is ${e.decision.trim().length} characters; it is a card title, so write it as a short whole phrase of at most ${EVIDENCE_DECISION_MAX} characters and put the detail in note` };
+      }
       if (e.source !== 'example' && e.source !== 'research' && e.source !== 'metrics') {
         return { ok: false, reason: 'plan.evidence source must be example, research or metrics' };
       }
@@ -441,7 +444,7 @@ function checkGrounding(
       if (e.source === 'example' && exampleIds && !exampleIds.includes(ref)) {
         return { ok: false, reason: `plan.evidence cites example ${ref.slice(0, 40)}, which is not in this run's context; cite an example id from the context or drop it` };
       }
-      evidence.push({ decision: clipAtWordBoundary(e.decision, EVIDENCE_DECISION_MAX), source: e.source, ref: ref.slice(0, 120), ...(typeof e.note === 'string' && e.note.trim() ? { note: e.note.trim().slice(0, 200) } : {}) });
+      evidence.push({ decision: e.decision.trim(), source: e.source, ref: ref.slice(0, 120), ...(typeof e.note === 'string' && e.note.trim() ? { note: clipAtWordBoundary(e.note, 300) } : {}) });
     }
   }
   if (evidence.length === 0 && confidence !== undefined && confidence !== 'low') {

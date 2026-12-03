@@ -10,15 +10,17 @@ import type { LlmClient } from '../ports/llm-client.js';
 import type { HubRunRequest } from '../types/run.js';
 
 /** Revisions the critic may request per run. */
-export const MAX_CRITIQUE_REVISIONS = 2;
+export const MAX_CRITIQUE_REVISIONS = 3;
 
 const CRITIC_SYSTEM =
   "You are the critique pass of Proba, an AI marketing operator. You review ONE ad draft before the operator sees it. " +
   'Judge persuasion and craft only, using the creative guidance and case studies provided as your standard: would the intended audience stop, understand what is in it for them and take the next step? ' +
-  'Compare against what the strongest cases do (hook, specificity, benefit, call to action) and against the page the ad leads to. ' +
-  'Facts are not yours to add: never ask for numbers, outcomes, customers, offers or claims that are not already in the draft or the research, and never suggest inventing any. ' +
-  'If the draft is already good, accept it. If not, say what is weak and what kind of change would fix it, grounded in a named case where one applies, so the planner can redraft. ' +
-  'Reply with JSON only: {"verdict":"accept"|"revise","feedback":"<2-4 sentences, only when revising>"}.';
+  'Review EACH field on its own, for EACH platform copy in the draft (the main copy and every variant): headline, primary text, call to action, and the visual brief. A strong primary text does not excuse a weak headline: the headline has to earn attention by itself, and a headline that merely restates the page title, tagline or category (compare it with the page facts) is a failure. ' +
+  'Each platform copy should read as native to its platform, not a copy of another. ' +
+  'Check the brand name against the page facts: it must be spelled exactly as the site spells it, and if the site is inconsistent say so instead of guessing. ' +
+  'Facts are not yours to add: never ask for numbers, outcomes, customers, offers or claims that are not already in the draft or the page facts, and never suggest inventing any. ' +
+  'If every field of every platform copy is good, accept. If not, say which field of which platform is weak and what kind of change would fix it, grounded in a named case where one applies, so the planner can redraft. ' +
+  'Reply with JSON only: {"verdict":"accept"|"revise","feedback":"<2-5 sentences naming each weak field and platform, only when revising>"}.';
 
 export interface CritiqueInput {
   llm: LlmClient;
@@ -28,6 +30,8 @@ export interface CritiqueInput {
   /** The brief's creative guidance and retrieved case studies for this run. */
   guidance: string | undefined;
   landingPageUrl: string | undefined;
+  /** What the accepted research says about the page (page title, brand spelling, findings), so the critic can compare. */
+  pageFacts?: string;
   signal?: AbortSignal;
 }
 
@@ -42,6 +46,9 @@ function pick(draft: Record<string, unknown>) {
     callToAction: draft.ctaType,
     visualBrief: draft.visualBrief,
     rationale: draft.rationale,
+    variants: Array.isArray(draft.variants)
+      ? (draft.variants as Array<Record<string, unknown>>).map((v) => ({ platform: v.platform, headline: v.headline, primaryText: v.body, callToAction: v.ctaType }))
+      : undefined,
   };
 }
 
@@ -75,7 +82,7 @@ export async function critiqueCreativeDraft(input: CritiqueInput): Promise<Criti
           {
             role: 'user',
             content:
-              `Landing page: ${input.landingPageUrl ?? 'unknown'}\n\n` +
+              `Landing page: ${input.landingPageUrl ?? 'unknown'}\n\n[page facts]\n${input.pageFacts?.trim() || 'none retrieved'}\n\n` +
               `${input.guidance?.trim() || '[no creative guidance retrieved]'}\n\n` +
               `[draft]\n${JSON.stringify(pick(input.draft), null, 2)}`,
           },

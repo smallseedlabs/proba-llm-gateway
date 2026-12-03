@@ -764,6 +764,7 @@ async function dispatchTools(
           draft: decision.args,
           guidance: typeof record.domainState.creativeGuidance === 'string' ? record.domainState.creativeGuidance : undefined,
           landingPageUrl: typeof decision.args.landingPageUrl === 'string' ? decision.args.landingPageUrl : undefined,
+          pageFacts: await pageFactsFor(deps, request, record),
           signal: cancellation.signal,
         });
         if (critique.verdict === 'revise') {
@@ -1304,6 +1305,28 @@ async function dispatchTools(
       throw err;
     }
   }
+}
+
+/** What the accepted research says about the page, for the critique pass to compare copy against (title, brand spelling, findings). */
+async function pageFactsFor(deps: Pick<LoopBodyDeps, 'researchStore'>, request: HubRunRequest, record: RunRecord): Promise<string | undefined> {
+  const landingPageUrl = readUserSuppliedLanding(request.userSuppliedInput);
+  const parts: string[] = [];
+  const pages = record.domainState.readPages;
+  if (pages && typeof pages === 'object') {
+    for (const [url, page] of Object.entries(pages as Record<string, { title?: unknown }>)) {
+      if (landingPageUrl && url.replace(/\/$/, '') === landingPageUrl.replace(/\/$/, '') && typeof page?.title === 'string') parts.push(`page title: ${page.title}`);
+    }
+  }
+  if (landingPageUrl && request.goalId && request.threadId) {
+    const artifact = await lookupCurrentArtifact(
+      deps.researchStore,
+      { workspaceId: request.workspaceId, userId: request.userId, goalId: request.goalId, threadId: request.threadId },
+      landingPageUrl
+    );
+    for (const f of artifact?.findings ?? []) parts.push(`${f.id}: ${f.text}`);
+  }
+  const text = parts.join('\n');
+  return text ? text.slice(0, 3000) : undefined;
 }
 
 /** Accepted research for the operator URL on this goal/thread, for creative.draft_post claim checks. */

@@ -160,7 +160,16 @@ export class CatalogPolicyEngine implements PolicyEngine {
         baseTargeting || callTargeting ? { ...(callTargeting ?? {}), ...(baseTargeting ?? {}) } : undefined;
       // The CTA the operator approved on the card is authoritative: Ads reads ctaType from the create args, not from the
       // creative, and otherwise falls back to LEARN_MORE whatever was approved.
-      const approvedCta = typeof creative.ctaType === 'string' && APPROVED_CTA_TYPES.has(creative.ctaType) ? creative.ctaType : undefined;
+      // Copy approved for this campaign's platform replaces the main copy (each platform has its own approved copy);
+      // `variants` itself never goes on to Ads.
+      const { variants, ...mainCreative } = creative as typeof creative & { variants?: Array<{ platform: string; headline: string; body: string; ctaType?: string }> };
+      const callPlatform = typeof rawArgs.platform === 'string' ? rawArgs.platform.trim().toLowerCase() : undefined;
+      const variant = callPlatform ? variants?.find((v) => v.platform === callPlatform) : undefined;
+      const forPlatform = variant
+        ? { ...mainCreative, headline: variant.headline, body: variant.body, ...(variant.ctaType ? { ctaType: variant.ctaType } : {}) }
+        : mainCreative;
+      const ctaCandidate = typeof forPlatform.ctaType === 'string' ? forPlatform.ctaType : 'callToAction' in forPlatform ? forPlatform.callToAction : undefined;
+      const approvedCta = typeof ctaCandidate === 'string' && APPROVED_CTA_TYPES.has(ctaCandidate) ? ctaCandidate : undefined;
       return {
         allowed: true,
         verb,
@@ -168,7 +177,7 @@ export class CatalogPolicyEngine implements PolicyEngine {
           ...rawArgs,
           landingPageUrl: userUrl,
           ...(approvedCta ? { ctaType: approvedCta } : {}),
-          creative: imageUrl ? { ...creative, mediaUrl: imageUrl } : { ...creative },
+          creative: imageUrl ? { ...forPlatform, mediaUrl: imageUrl } : { ...forPlatform },
           ...(mergedTargeting ? { targeting: mergedTargeting } : {}),
         },
       };
