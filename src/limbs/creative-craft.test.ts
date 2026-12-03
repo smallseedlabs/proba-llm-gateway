@@ -1,48 +1,21 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { checkCreativeDraft } from './creative-draft.js';
-import { checkCreativeCraft, endsMidSentence, META_HEADLINE_MAX } from './creative-craft.js';
+import { endsMidSentence, META_HEADLINE_MAX } from './creative-craft.js';
 import { runBriefText } from '../loop/brief.js';
+import { critiqueCreativeDraft, parseCritique } from '../loop/creative-critique.js';
+import type { LlmClient } from '../ports/llm-client.js';
 
-const research = { artifactId: '00000000-0000-4000-8000-000000000001', version: 1, findingIds: ['f1'], brandNames: ['Small Seed Labs'] };
+const research = { artifactId: '00000000-0000-4000-8000-000000000001', version: 1, findingIds: ['f1'] };
 const base = { userLandingPageUrl: 'https://example.com/', research };
 const plan = { platform: 'meta', successMetric: 'clicks' };
-const good = {
-  headline: 'Stop re-keying documents by hand',
-  body: 'Still re-keying documents and chasing approvals by hand? Tell us where the busywork piles up, and try early prototypes as they become usable. Join the community.',
-  plan,
-};
+const good = { headline: 'Fewer hours re-keying forms', body: 'Re-keying forms eats the week. Join the community and try early prototypes.', plan };
 
-describe('creative craft gate (invariants)', () => {
-  it('accepts a hook-led, benefit-headline draft', () => {
-    expect(checkCreativeDraft(good, base).ok).toBe(true);
-  });
-
-  it('refuses a company-description opener and says what to do instead', () => {
-    const r = checkCreativeDraft(
-      { ...good, body: 'Small Seed Labs is a UK independent studio building Applied AI for enterprise operations. See how we work.' },
-      base
-    );
-    expect(r).toMatchObject({ ok: false, code: 'creative_invalid' });
-    expect((r as { reason: string }).reason).toMatch(/problem/i);
-    expect(checkCreativeCraft({ headline: 'Faster approvals', body: "We're a small studio that builds AI. Join us.", platform: 'meta' }).ok).toBe(false);
-  });
-
-  it('refuses generic filler even when the rest is fine', () => {
-    for (const filler of ['No hype, no black boxes.', 'Take a look at how we work.', 'Have a look at what we build.']) {
-      expect(checkCreativeDraft({ ...good, body: `${good.body} ${filler}` }, base)).toMatchObject({ ok: false, code: 'creative_invalid' });
-    }
-  });
-
+describe('code enforces invariants only', () => {
   it(`keeps Meta headlines to ${META_HEADLINE_MAX} characters; Reddit is not held to it`, () => {
-    const long = 'Applied AI for enterprise operations teams everywhere';
-    expect(long.length).toBeGreaterThan(META_HEADLINE_MAX);
+    const long = 'x'.repeat(META_HEADLINE_MAX + 1);
     expect(checkCreativeDraft({ ...good, headline: long }, base)).toMatchObject({ ok: false, code: 'creative_invalid' });
     expect(checkCreativeDraft({ ...good, headline: 'x'.repeat(META_HEADLINE_MAX) }, base).ok).toBe(true);
     expect(checkCreativeDraft({ ...good, headline: long, plan: { platform: 'reddit', successMetric: 'clicks' } }, base).ok).toBe(true);
-  });
-
-  it('does not let the brand name eat the headline', () => {
-    expect(checkCreativeDraft({ ...good, headline: 'Less busywork — Small Seed Labs' }, base)).toMatchObject({ ok: false, code: 'creative_invalid' });
   });
 
   it('never ends mid-sentence', () => {
@@ -50,21 +23,45 @@ describe('creative craft gate (invariants)', () => {
     expect(endsMidSentence('Chasing approvals by hand...')).toBe(true);
     expect(endsMidSentence('Chasing approvals and')).toBe(true);
     expect(endsMidSentence('Chasing approvals by hand.')).toBe(false);
-    expect(endsMidSentence('Join the community')).toBe(false);
     expect(checkCreativeDraft({ ...good, body: `${good.body} See how the…` }, base)).toMatchObject({ ok: false, code: 'creative_invalid' });
   });
 
-  it('never invents an offer: "free assessment" and discounts need a cited finding', () => {
-    const offer = { ...good, body: 'Still re-keying documents by hand? Book a free assessment of where AI fits.' };
+  it('never invents an offer: it must cite an accepted finding', () => {
+    const offer = { ...good, body: 'Re-keying forms by hand? Book a free assessment of where AI fits.' };
     expect(checkCreativeDraft(offer, base)).toMatchObject({ ok: false, code: 'creative_invalid' });
-    expect(checkCreativeDraft({ ...offer, claims: [{ text: 'free assessment', findingId: 'not-a-finding' }] }, base).ok).toBe(false);
-    expect(checkCreativeDraft({ ...offer, claims: [{ text: 'free preview access', findingId: 'f1' }] }, base).ok).toBe(true);
+    expect(checkCreativeDraft({ ...offer, claims: [{ text: 'free assessment', findingId: 'nope' }] }, base).ok).toBe(false);
+    expect(checkCreativeDraft({ ...offer, claims: [{ text: 'free preview', findingId: 'f1' }] }, base).ok).toBe(true);
   });
 
-  it('the brief keeps claim-free scoped to facts and demands a hook', () => {
+  it('does NOT judge taste in code: a plain company description passes the invariants (the critique pass judges it)', () => {
+    expect(checkCreativeDraft({ ...good, body: 'Acme is a small studio that builds software for operations teams.' }, base).ok).toBe(true);
+  });
+
+  it('the brief scopes claim-free to facts and points at the case studies, with no copy rules', () => {
     const brief = runBriefText(undefined, { offeredTools: ['creative.draft_post'], deniedByGuardrails: [] });
-    expect(brief).toMatch(/never means bland/i);
-    expect(brief).toMatch(/40 characters or fewer/);
-    expect(brief).toMatch(/never invent an assessment/i);
+    expect(brief).toMatch(/limits FACTS only/);
+    expect(brief).toMatch(/case studies/);
+    expect(brief).not.toMatch(/no hype|take a look|first ~?125/i);
+  });
+});
+
+describe('brain critique pass', () => {
+  const fake = (content: string | Error): LlmClient =>
+    ({ name: 'fake', complete: vi.fn(async () => { if (content instanceof Error) throw content; return { message: { role: 'assistant', content } }; }), ping: vi.fn() }) as unknown as LlmClient;
+  const request = { traceId: '00000000-0000-4000-8000-000000000009', workspaceId: 'w', userId: '00000000-0000-4000-8000-000000000008' };
+  const draft = { headline: 'h', body: 'b', plan: { platform: 'meta' } };
+
+  it('returns the critic feedback on revise and accepts otherwise', async () => {
+    const llm = fake('{"verdict":"revise","feedback":"Opens on the company, not the reader. See case:abc."}');
+    expect(await critiqueCreativeDraft({ llm, request, draft, guidance: '[creative cases] x', landingPageUrl: 'https://example.com/' })).toEqual({ verdict: 'revise', feedback: 'Opens on the company, not the reader. See case:abc.' });
+    const sent = (llm.complete as ReturnType<typeof vi.fn>).mock.calls[0]![0] as { messages: Array<{ content: string }> };
+    expect(sent.messages[1]!.content).toContain('[creative cases] x');
+    expect(await critiqueCreativeDraft({ llm: fake('{"verdict":"accept"}'), request, draft, guidance: undefined, landingPageUrl: undefined })).toEqual({ verdict: 'accept' });
+  });
+
+  it('fails open: a broken or unavailable critic never blocks a draft', async () => {
+    expect(parseCritique('not json')).toEqual({ verdict: 'accept' });
+    expect(parseCritique('{"verdict":"revise"}')).toEqual({ verdict: 'accept' });
+    expect(await critiqueCreativeDraft({ llm: fake(new Error('down')), request, draft, guidance: undefined, landingPageUrl: undefined })).toEqual({ verdict: 'accept' });
   });
 });

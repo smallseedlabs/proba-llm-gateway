@@ -304,7 +304,6 @@ export function checkCreativeDraft(raw: Record<string, unknown>, input: DraftChe
     headline,
     body,
     platform: plan.plan?.platform,
-    ...(input.research.brandNames ? { brandNames: input.research.brandNames } : {}),
   });
   if (!craft.ok) return { ok: false, code: 'creative_invalid', reason: craft.reason };
   const rationale = typeof raw.rationale === 'string' && raw.rationale.trim() ? raw.rationale.trim().slice(0, 1000) : undefined;

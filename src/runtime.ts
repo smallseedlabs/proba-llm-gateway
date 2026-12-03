@@ -325,6 +325,7 @@ export async function createRuntime(config: GatewayServiceConfig, overrides: Run
     assertionKeys,
     knowledge: memoryKnowledgeClient,
     learningNeeds: learningNeedsBridge,
+    creativeCritique: config.env !== 'test',
   });
 
   let learningScheduler: import('./learning/scheduler.js').LearningScheduler | undefined;

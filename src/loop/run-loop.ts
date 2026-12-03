@@ -53,6 +53,7 @@ import type { ApprovalGate } from '../ports/approval.js';
 import type { ContextPort } from '../ports/context.js';
 import { ContextClientError } from '../ports/context.js';
 import type { LimbExecutor } from '../ports/limbs.js';
+import { critiqueCreativeDraft, MAX_CRITIQUE_REVISIONS } from './creative-critique.js';
 import { LlmClientError, type LlmClient } from '../ports/llm-client.js';
 import type { PolicyEngine } from '../ports/policy.js';
 import type { LlmTurnRecord, PendingApproval, RunRecord, ToolTurnRecord } from '../ports/run-store.js';
@@ -88,6 +89,8 @@ export interface LoopBodyDeps {
   persist: (record: RunRecord) => Promise<void>;
   relay: (record: RunRecord) => Promise<void>;
   autonomousCircuitBreaker?: AutonomousCircuitBreaker;
+  /** Run the brain's critique pass on creative.draft_post drafts (off in unit tests so scripted LLMs stay deterministic). */
+  creativeCritique?: boolean;
 }
 
 const CONTRACT_PLATFORMS = new Set(['meta', 'reddit']);
@@ -326,6 +329,7 @@ export async function runBoundedLoop(
         
         const retrieval = await fetchRelevantCases(deps.knowledge, caseContext, cancellation.signal);
         creativeCasesText = formatCasesForBrief(retrieval.cases);
+        record.domainState.creativeGuidance = creativeCasesText;
         rememberRetrievedCases(record.domainState, retrieval.cases);
         caseRetrieval = {
           ran: retrieval.ran,
@@ -442,7 +446,7 @@ export async function runBoundedLoop(
       record.messages.push({
         role: 'user',
         content:
-          'The landingPageUrl is already confirmed by the operator. Do not ask what the Reel/page is about or ask permission to draft. Call creative.draft_post now with copy that follows the creative craft rules: a specific problem hook in the first line and a benefit headline of 40 characters or fewer, using only facts from the research (or report a verified hard budget/minimums impossibility if no cell can clear the platform floor).',
+          'The landingPageUrl is already confirmed by the operator. Do not ask what the Reel/page is about or ask permission to draft. Call creative.draft_post now with copy at the standard of the case studies, using only facts from the research (or report a verified hard budget/minimums impossibility if no cell can clear the platform floor).',
       });
       continue;
     }
@@ -749,6 +753,33 @@ async function dispatchTools(
         toolCallId: call.id,
       });
       continue;
+    }
+
+    if (deps.creativeCritique && decision.verb.name === 'creative.draft_post') {
+      const used = typeof record.domainState.craftRevisions === 'number' ? record.domainState.craftRevisions : 0;
+      if (used < MAX_CRITIQUE_REVISIONS) {
+        const critique = await critiqueCreativeDraft({
+          llm: deps.llm,
+          request,
+          draft: decision.args,
+          guidance: typeof record.domainState.creativeGuidance === 'string' ? record.domainState.creativeGuidance : undefined,
+          landingPageUrl: typeof decision.args.landingPageUrl === 'string' ? decision.args.landingPageUrl : undefined,
+          signal: cancellation.signal,
+        });
+        if (critique.verdict === 'revise') {
+          record.domainState.craftRevisions = used + 1;
+          record.messages.push({
+            role: 'tool',
+            content: JSON.stringify({
+              ok: false,
+              code: 'creative_critique',
+              message: `Critique before the operator sees this draft: ${critique.feedback} Redraft with creative.draft_post, using the case studies as your standard and only facts from the research.`,
+            }),
+            toolCallId: call.id,
+          });
+          continue;
+        }
+      }
     }
 
     const argsHash = canonicalArgsHash(decision.args);
