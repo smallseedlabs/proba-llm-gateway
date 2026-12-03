@@ -10,6 +10,7 @@
  */
 
 import { normalizeLandingPageUrl } from '../research/input.js';
+import { checkCreativeCraft, hasOfferLanguage } from './creative-craft.js';
 import { checkPlan, checkTargeting, DEFAULT_PLAN_RULES, type CheckedPlan, type CheckedTargeting, type PlanRules } from './plan-sections.js';
 
 /** Code locks. Reddit headline max is 300; body is locked well under Reddit's 40k so drafts stay ad-sized. */
@@ -276,12 +277,12 @@ export function checkCreativeDraft(raw: Record<string, unknown>, input: DraftChe
       reason: 'headline and body must be ready-to-publish consumer ad copy grounded in the accepted research/caption, never an operator placeholder instruction',
     };
   }
-  if (hasClaimLanguage(text) && claims.length === 0) {
+  if ((hasClaimLanguage(text) || hasOfferLanguage(text)) && claims.length === 0) {
     return {
       ok: false,
       code: 'creative_invalid',
       reason:
-        'the copy makes factual claims (numbers, prices, superlatives) without citing accepted research findings; add claims[{text, findingId}] or remove the claim',
+        'the copy makes factual claims or offers (numbers, prices, superlatives, "free <offer>", discounts) without citing accepted research findings; add claims[{text, findingId}] for an offer the landing page really makes, or remove it. Never invent an offer',
     };
   }
   const targeting = checkTargeting(raw.targeting, input.planRules);
@@ -299,6 +300,13 @@ export function checkCreativeDraft(raw: Record<string, unknown>, input: DraftChe
         'plan.platform is "reddit" while plan.reasons.platform describes Meta; set plan.platform to "meta" and craft Meta-native creative (headline <= 40 chars, concise primary text, ctaType, and visualBrief or mediaUrl)',
     };
   }
+  const craft = checkCreativeCraft({
+    headline,
+    body,
+    platform: plan.plan?.platform,
+    ...(input.research.brandNames ? { brandNames: input.research.brandNames } : {}),
+  });
+  if (!craft.ok) return { ok: false, code: 'creative_invalid', reason: craft.reason };
   const rationale = typeof raw.rationale === 'string' && raw.rationale.trim() ? raw.rationale.trim().slice(0, 1000) : undefined;
   const imageSource: CheckedDraft['imageSource'] = imageUrl ? (isTrustedMediaHost(imageUrl) ? 'generated' : 'landing_page') : undefined;
   if (rationale && promisesNewImage(rationale) && imageSource !== 'generated') {

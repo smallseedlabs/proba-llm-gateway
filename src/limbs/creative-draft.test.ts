@@ -6,7 +6,7 @@ import { testConfig } from '../testing/config.js';
 
 const research = { artifactId: '00000000-0000-4000-8000-000000000001', version: 1, findingIds: ['f1'] };
 const base = { userLandingPageUrl: 'https://example.com/offer', research };
-const ok = { headline: 'Waterproof boots built for muddy UK trails', body: 'Tried them on the Pennine Way last month. Grippy, light, dry feet.' };
+const ok = { headline: 'Waterproof boots for muddy UK trails', body: 'Tried them on the Pennine Way last month. Grippy, light, dry feet.' };
 
 describe('creative.draft_post checks', () => {
   it('accepts a plain draft and binds the operator landing URL and accepted research', () => {
