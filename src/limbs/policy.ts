@@ -158,12 +158,16 @@ export class CatalogPolicyEngine implements PolicyEngine {
       // removes an approved one (so approved targeting cannot be narrowed between plan and launch).
       const mergedTargeting =
         baseTargeting || callTargeting ? { ...(callTargeting ?? {}), ...(baseTargeting ?? {}) } : undefined;
+      // The CTA the operator approved on the card is authoritative: Ads reads ctaType from the create args, not from the
+      // creative, and otherwise falls back to LEARN_MORE whatever was approved.
+      const approvedCta = typeof creative.ctaType === 'string' && APPROVED_CTA_TYPES.has(creative.ctaType) ? creative.ctaType : undefined;
       return {
         allowed: true,
         verb,
         args: {
           ...rawArgs,
           landingPageUrl: userUrl,
+          ...(approvedCta ? { ctaType: approvedCta } : {}),
           creative: imageUrl ? { ...creative, mediaUrl: imageUrl } : { ...creative },
           ...(mergedTargeting ? { targeting: mergedTargeting } : {}),
         },
@@ -192,5 +196,7 @@ export class CatalogPolicyEngine implements PolicyEngine {
  * creative, no campaign); the run is told what the operator must do so it can say so
  * and finish, instead of failing the run.
  */
+const APPROVED_CTA_TYPES = new Set(['LEARN_MORE', 'WATCH_NOW', 'VIEW_MORE', 'SIGN_UP', 'SHOP_NOW', 'GET_QUOTE', 'DOWNLOAD', 'SUBSCRIBE', 'APPLY_NOW']);
+
 export const CREATIVE_MISSING_REASON =
   'ads.create_campaign needs approved post copy and none is saved for this goal. Draft it with creative.draft_post (from the goal, page and accepted research); the operator approves or edits the draft, which saves it, then call ads.create_campaign again. The operator can also save their own copy in Campaigns. Approved copy is never bypassed.';
