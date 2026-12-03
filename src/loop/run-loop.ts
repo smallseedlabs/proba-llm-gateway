@@ -442,7 +442,7 @@ export async function runBoundedLoop(
       record.messages.push({
         role: 'user',
         content:
-          'The landingPageUrl is already confirmed by the operator. Do not ask what the Reel/page is about or ask permission to draft. Call creative.draft_post now with honest, claim-free copy (or report a verified hard budget/minimums impossibility if no cell can clear the platform floor).',
+          'The landingPageUrl is already confirmed by the operator. Do not ask what the Reel/page is about or ask permission to draft. Call creative.draft_post now with copy that follows the creative craft rules: a specific problem hook in the first line and a benefit headline of 40 characters or fewer, using only facts from the research (or report a verified hard budget/minimums impossibility if no cell can clear the platform floor).',
       });
       continue;
     }

@@ -84,6 +84,19 @@ const CREATIVE_PROCESS =
   'Pick the strongest and state why in plan.evidence. If the business offer is still unknown: operator mode asks one short question via the existing ask mechanism; ' +
   'managed mode picks the best honest option.';
 
+/**
+ * "Claim-free" is a rule about FACTS (no invented numbers, outcomes, customers or offers). It is not a style rule. Copy that only
+ * describes the company is the failure this section exists to prevent; creative-craft.ts refuses it deterministically.
+ */
+export const CREATIVE_CRAFT =
+  'Creative craft (Meta Feed). Claim-free means no invented numbers, outcomes, customers or offers; it never means bland. Use the specifics in the accepted research and on the pages you read. ' +
+  'Primary text: the first ~125 characters are all most people read, so open with the reader\'s specific problem (named audience or situation) or a question about it, never with a description of the company. ' +
+  'Then one concrete benefit or what happens next, then one clear next step that matches the page (for example join the community, see the product, read how it works). ' +
+  'Headline: 40 characters or fewer, benefit-led (what the reader gets), no brand name (the page name already shows). Finish every sentence; never end on an ellipsis. ' +
+  'Offers: use one only if the landing page or accepted research states it (cite it in claims); never invent an assessment, demo, consultation, trial, discount or guarantee. ' +
+  'Self-critique before you call creative.draft_post: would a stranger who has never heard of the company stop scrolling at the first line? Does the headline say what they get? Is any sentence just a company description or filler ("take a look", "no hype")? Rewrite until the answers are yes, yes, no. ' +
+  'Put the pain you picked and why in rationale.';
+
 function autonomousBriefSection(request: HubRunRequest | undefined): string {
   if (!request || !isAutonomousStepType(request.stepType)) return '';
   const payload = request.command.payload;
@@ -123,7 +136,7 @@ export function runBriefText(request: HubRunRequest | undefined, facts: RunBrief
     url
       ? `Landing page: ${url} (operator-supplied). Goal title/description is valid operator intent. ` +
         'NEVER stop to ask the operator to confirm this URL is the intended destination, NEVER ask what the Reel/page is about before drafting, and NEVER ask permission to draft the creative card. ' +
-        'If research metadata is sparse (e.g. an Instagram Reel or social link), immediately call creative.draft_post with honest, claim-free copy, WATCH_NOW/LEARN_MORE CTA, and any extracted cover/media (or copy-led format) so the operator receives the interactive plan card directly and can edit anything there.'
+        'If research metadata is sparse (e.g. an Instagram Reel or social link), immediately call creative.draft_post with copy that follows the creative craft rules below (a sharp hook is required; claim-free means no invented facts, not no hook), WATCH_NOW/LEARN_MORE CTA, and any extracted cover/media (or copy-led format) so the operator receives the interactive plan card directly and can edit anything there.'
       : 'Landing page: none supplied. Ask the operator for their landingPageUrl before calling research.gather or ads.create_campaign; never invent or default a URL.',
     creativeLine(request),
     GROUNDING,
@@ -134,6 +147,7 @@ export function runBriefText(request: HubRunRequest | undefined, facts: RunBrief
         }.`
       : '',
     CREATIVE_PROCESS,
+    CREATIVE_CRAFT,
     'You choose these yourself and put them on the creative.draft_post card (plan + targeting); the operator can override any of it.',
     'Invariants: match ads.create_campaign currency to the goal/workspace caps currency in context. Ads creates every campaign PAUSED with a lifetime cap and an end date; ' +
       'after a create succeeds say it was created paused and that nothing delivers or spends until it is activated; never call a paused campaign live. ' +
