@@ -19,6 +19,7 @@ const CRITIC_SYSTEM =
   'Each platform copy should read as native to its platform, not a copy of another. ' +
   'Check the brand name against the page facts: it must be spelled exactly as the site spells it, and if the site is inconsistent say so instead of guessing. ' +
   'Facts are not yours to add: never ask for numbers, outcomes, customers, offers or claims that are not already in the draft or the page facts, and never suggest inventing any. ' +
+  'Also revise any copy that tells a story, experience or result as the company\'s own (for example "we spent months...", "our pilot failed...") unless the page facts say it happened: that is an invented claim even without numbers. ' +
   'If every field of every platform copy is good, accept. If not, say which field of which platform is weak and what kind of change would fix it, grounded in a named case where one applies, so the planner can redraft. ' +
   'Reply with JSON only: {"verdict":"accept"|"revise","feedback":"<2-5 sentences naming each weak field and platform, only when revising>"}.';
 
