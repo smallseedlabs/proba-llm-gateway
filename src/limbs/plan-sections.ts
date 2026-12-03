@@ -24,7 +24,10 @@ export interface PlanRules {
   conversionTrackingVerified?: boolean;
   /** Accepted research finding ids for this goal: the only research refs plan.evidence may cite. */
   researchFindingIds?: readonly string[];
-  /** Context item refs (source:id) present in this run: the only example refs plan.evidence may cite. */
+  /**
+   * Example refs plan.evidence may cite: context item refs (source:id) plus creative case ids
+   * seen in this run (bare id and case:<id>). Built at validation time from the run record.
+   */
   exampleIds?: readonly string[];
   /**
    * When set, every platform in the plan needs a plan.minimums entry backed by what this run's tools really returned:

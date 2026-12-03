@@ -195,6 +195,18 @@ describe('plan grounding (evidence + confidence)', () => {
       checkCreativeDraft({ ...ok, plan: { ...plan, evidence: [{ decision: 'platforms', source: 'example', ref: 'memory:x' }] } }, { ...base, planRules: { ...DEFAULT_PLAN_RULES_FOR_TEST, exampleIds: [] } }).ok
     ).toBe(false);
   });
+  it('keeps evidence that cites a creative case id from this run (bare or case: form)', () => {
+    const caseId = 'f43124a8-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
+    const exampleIds = [caseId, `case:${caseId}`];
+    for (const ref of exampleIds) {
+      expect(
+        checkCreativeDraft(
+          { ...ok, plan: { ...plan, confidence: 'medium', evidence: [{ decision: 'creative', source: 'example', ref }] } },
+          { ...base, planRules: { ...DEFAULT_PLAN_RULES_FOR_TEST, exampleIds } }
+        )
+      ).toMatchObject({ ok: true, draft: { plan: { evidence: [{ ref }] } } });
+    }
+  });
   it('a plan with no evidence must say its confidence is low (and defaults to low)', () => {
     expect(checkCreativeDraft({ ...ok, plan: { ...plan, confidence: 'high' } }, base).ok).toBe(false);
     expect(checkCreativeDraft({ ...ok, plan }, base)).toMatchObject({ ok: true, draft: { plan: { confidence: 'low' } } });

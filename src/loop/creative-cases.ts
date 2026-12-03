@@ -8,7 +8,8 @@
 import type { MemoryKnowledgeReader, MemoryKnowledgeWriter, CreativeCaseEntry } from '../adapters/memory-knowledge.js';
 
 const MAX_CASES_TO_INJECT = 4;
-const MAX_TOTAL_CASE_TEXT_CHARS = 2000;
+/** Headroom for Ref: case:<id> lines and citation guidance while still fitting 4 compact cases. */
+const MAX_TOTAL_CASE_TEXT_CHARS = 2400;
 
 /** Core creative principles (kept minimal, ~300 tokens). */
 export const CREATIVE_CORE_PRINCIPLES = `Core creative principles:
@@ -74,6 +75,9 @@ function compactCase(c: CreativeCaseEntry): string {
     `### ${c.title}`,
     `Situation: ${formatSituation(c.situation)}`,
   ];
+  if (c.id) {
+    lines.push(`Ref: case:${c.id}`);
+  }
   if (c.weakExample) {
     lines.push(`Weak: "${c.weakExample.slice(0, 150)}${c.weakExample.length > 150 ? '...' : ''}"`);
   }
@@ -93,7 +97,10 @@ export function formatCasesForBrief(cases: readonly CreativeCaseEntry[]): string
     return `\n[creative guidance]\n${CREATIVE_CORE_PRINCIPLES}`;
   }
   
-  const header = `\n[creative guidance]\n${CREATIVE_CORE_PRINCIPLES}\n\n[creative cases]\nLearn from these verified case studies when drafting:\n\n`;
+  const header =
+    `\n[creative guidance]\n${CREATIVE_CORE_PRINCIPLES}\n\n[creative cases]\n` +
+    `Learn from these verified case studies when drafting. ` +
+    `Cite a case study as {source:"example", ref:"case:<id>"} when it informs the creative.\n\n`;
   let caseText = '';
   let totalChars = header.length;
   
@@ -105,6 +112,109 @@ export function formatCasesForBrief(cases: readonly CreativeCaseEntry[]): string
   }
   
   return header + caseText.trim();
+}
+
+/** Verbs whose successful results expose citable creative case ids. */
+const CASE_SEARCH_VERBS = new Set(['creative.search_cases', 'creative.search']);
+
+/** Bare id and `case:<id>` forms that plan.evidence may use for a case study. */
+export function caseCitationForms(id: string): string[] {
+  const trimmed = id.trim();
+  if (!trimmed) return [];
+  if (trimmed.startsWith('case:')) {
+    const bare = trimmed.slice('case:'.length).trim();
+    return bare ? [trimmed, bare] : [trimmed];
+  }
+  return [trimmed, `case:${trimmed}`];
+}
+
+function pushCaseId(into: Set<string>, raw: unknown): void {
+  if (typeof raw !== 'string' || !raw.trim()) return;
+  for (const form of caseCitationForms(raw)) into.add(form);
+}
+
+/** Case ids (both bare and case: forms) from brief retrieval stored on the run. */
+export function collectCaseIdsFromRetrieval(retrieval: unknown): string[] {
+  if (!retrieval || typeof retrieval !== 'object' || Array.isArray(retrieval)) return [];
+  const cases = (retrieval as { cases?: unknown }).cases;
+  if (!Array.isArray(cases)) return [];
+  const ids = new Set<string>();
+  for (const c of cases) {
+    if (c && typeof c === 'object' && !Array.isArray(c)) {
+      pushCaseId(ids, (c as { id?: unknown }).id);
+    }
+  }
+  return [...ids];
+}
+
+type CaseSearchToolTurn = {
+  verbName: string;
+  state: string;
+  result?: { ok: true; data: unknown } | { ok: false; code: string; message: string };
+};
+
+/** Case ids from successful creative.search_cases / creative.search tool turns on this run. */
+export function collectCaseIdsFromToolTurns(toolTurns: readonly CaseSearchToolTurn[]): string[] {
+  const ids = new Set<string>();
+  for (const turn of toolTurns) {
+    if (!CASE_SEARCH_VERBS.has(turn.verbName)) continue;
+    if (turn.state !== 'completed') continue;
+    const result = turn.result;
+    if (!result || !result.ok) continue;
+    const data = result.data;
+    if (!data || typeof data !== 'object' || Array.isArray(data)) continue;
+    const cases = (data as { cases?: unknown }).cases;
+    if (!Array.isArray(cases)) continue;
+    for (const c of cases) {
+      if (c && typeof c === 'object' && !Array.isArray(c)) {
+        pushCaseId(ids, (c as { id?: unknown }).id);
+      }
+    }
+  }
+  return [...ids];
+}
+
+/**
+ * Example refs plan.evidence may cite: context packet items plus creative case ids
+ * seen in this run (brief retrieval and search tool turns). Includes both bare and
+ * `case:<id>` forms for cases. Rebuilt at validation time (and on resume) from the
+ * run record so mid-loop search_cases results are allowlisted.
+ */
+export function exampleAllowlistForRun(
+  record: { toolTurns: readonly CaseSearchToolTurn[]; domainState: Record<string, unknown> },
+  contextRefs: readonly string[] = []
+): string[] {
+  const storedContext = record.domainState.contextExampleIds;
+  const fromDomain =
+    Array.isArray(storedContext) ? storedContext.filter((r): r is string => typeof r === 'string' && r.trim().length > 0) : [];
+  const packetRefs = contextRefs.length > 0 ? contextRefs : fromDomain;
+  const caseForms = [
+    ...collectCaseIdsFromRetrieval(record.domainState.retrieval),
+    ...collectCaseIdsFromToolTurns(record.toolTurns),
+  ];
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const ref of [...packetRefs, ...caseForms]) {
+    if (seen.has(ref)) continue;
+    seen.add(ref);
+    out.push(ref);
+  }
+  return out;
+}
+
+/** Merge retrieved case ids into domainState.retrieval for resume / later validation. */
+export function rememberRetrievedCases(
+  domainState: Record<string, unknown>,
+  cases: readonly { id?: string }[]
+): void {
+  const existing = collectCaseIdsFromRetrieval(domainState.retrieval)
+    .filter((id) => !id.startsWith('case:'))
+    .map((id) => ({ id }));
+  const byId = new Map(existing.map((c) => [c.id, c]));
+  for (const c of cases) {
+    if (typeof c.id === 'string' && c.id.trim()) byId.set(c.id.trim(), { id: c.id.trim() });
+  }
+  domainState.retrieval = { cases: [...byId.values()] };
 }
 
 export interface CaseRetrievalResult {

@@ -3,7 +3,13 @@ import { DEFAULT_PLAN_RULES, type MinimumsContext } from '../limbs/plan-sections
 import { hasSpendCaps, mergeSpendCaps, spendCapsBriefText } from '../limbs/plan-fit.js';
 import { calculateRebalanceUpdates, type ApprovedLaunchContext, type CreatedCampaign, type RebalanceContext } from '../limbs/rebalance.js';
 import { randomUUID } from 'node:crypto';
-import { fetchRelevantCases, formatCasesForBrief, type CreativeCaseContext } from './creative-cases.js';
+import {
+  exampleAllowlistForRun,
+  fetchRelevantCases,
+  formatCasesForBrief,
+  rememberRetrievedCases,
+  type CreativeCaseContext,
+} from './creative-cases.js';
 import {
   AmbiguousOutcomeError,
   ApprovalRequiredError,
@@ -137,6 +143,7 @@ export async function runBoundedLoop(
           return record.snapshot ?? snapshotOf(record, 'awaiting_approval');
         }
         if (leftover.length > 0) {
+          // Rebuild the example allowlist from the run record (retrieval + tool turns + stored context refs).
           await dispatchTools(deps, record, request, leftover, cancellation, usage);
         }
       } else {
@@ -232,6 +239,9 @@ export async function runBoundedLoop(
       try {
         packet = await loadContext(deps, record, request, cancellation, usage);
         contextLoaded = true;
+        if (packet) {
+          record.domainState.contextExampleIds = contextItemRefs(packet);
+        }
       } catch (err) {
         if (err instanceof ContextClientError || err instanceof RequestValidationError) {
           return blockedSnapshot(deps, record, [
@@ -316,6 +326,7 @@ export async function runBoundedLoop(
         
         const retrieval = await fetchRelevantCases(deps.knowledge, caseContext, cancellation.signal);
         creativeCasesText = formatCasesForBrief(retrieval.cases);
+        rememberRetrievedCases(record.domainState, retrieval.cases);
         caseRetrieval = {
           ran: retrieval.ran,
           caseCount: retrieval.cases.length,
@@ -405,7 +416,7 @@ export async function runBoundedLoop(
     }
     if (turn.finishReason === 'tool_calls' && turn.message.toolCalls?.length) {
       try {
-        await dispatchTools(deps, record, request, turn.message.toolCalls, cancellation, usage, turn.message, packet ? contextItemRefs(packet) : []);
+        await dispatchTools(deps, record, request, turn.message.toolCalls, cancellation, usage, turn.message);
       } catch (err) {
         if (err instanceof PreflightBlockedError) {
           return blockedSnapshot(deps, record, err.needs as CapabilityNeed[]);
@@ -623,8 +634,7 @@ async function dispatchTools(
   toolCalls: LlmToolCall[],
   cancellation: Cancellation,
   usage: RunUsageLedger,
-  assistant?: TurnResponse['message'],
-  exampleRefs?: string[]
+  assistant?: TurnResponse['message']
 ): Promise<void> {
   if (assistant) {
     record.messages.push({
@@ -661,6 +671,8 @@ async function dispatchTools(
       });
       continue;
     }
+    // Allowlist is rebuilt at validation time so mid-loop search_cases (and resume) see cases the run already retrieved.
+    const exampleIds = exampleAllowlistForRun(record);
     const decision = deps.policy.evaluate(call.name, args, {
       workspaceId: request.workspaceId,
       userId: request.userId,
@@ -675,7 +687,7 @@ async function dispatchTools(
               ...DEFAULT_PLAN_RULES,
               ...(hasSpendCaps(mergeSpendCaps(deps.config.ads?.goalCaps ?? {}, request.goalSpendCaps)) ? { spendCaps: mergeSpendCaps(deps.config.ads?.goalCaps ?? {}, request.goalSpendCaps) } : {}),
               conversionTrackingVerified: request.userSuppliedInput?.conversionTracking?.verified === true,
-              ...(exampleRefs ? { exampleIds: exampleRefs } : {}),
+              exampleIds,
               minimumsContext: {
                 platformAnswers: (record.domainState.platformMinimums ?? {}) as MinimumsContext['platformAnswers'],
                 platformKnowledge: (record.domainState.cachedPlatformKnowledge ?? {}) as MinimumsContext['platformKnowledge'],

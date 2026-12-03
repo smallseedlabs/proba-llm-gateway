@@ -114,6 +114,8 @@ describe('creative cases: fail-soft invariants', () => {
     expect(formatted).toContain(CREATIVE_CORE_PRINCIPLES);
     expect(formatted).toContain('creative cases');
     expect(formatted).toContain('proof: product demos');
+    expect(formatted).toContain('Ref: case:case-1');
+    expect(formatted).toContain('Cite a case study as {source:"example", ref:"case:<id>"}');
   });
 
   it('parse/transport failure sets error so callers must not record a no-matching-cases need', async () => {
@@ -147,7 +149,7 @@ describe('creative cases: fail-soft invariants', () => {
 });
 
 describe('creative cases: injected text capping', () => {
-  it('formatCasesForBrief caps total chars at MAX_TOTAL_CASE_TEXT_CHARS (2000)', () => {
+  it('formatCasesForBrief caps total chars at MAX_TOTAL_CASE_TEXT_CHARS (2400)', () => {
     const longCases = Array.from({ length: 20 }, (_, i) => 
       mockCase({
         id: `case-${i}`,
@@ -158,7 +160,7 @@ describe('creative cases: injected text capping', () => {
     );
 
     const formatted = formatCasesForBrief(longCases);
-    expect(formatted.length).toBeLessThanOrEqual(2000);
+    expect(formatted.length).toBeLessThanOrEqual(2400);
   });
 
   it('formatCasesForBrief truncates long case examples in compactCase', () => {
