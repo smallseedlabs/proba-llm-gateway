@@ -177,6 +177,20 @@ describe('limb policy and domain executor', () => {
     ).toMatchObject({ allowed: false, code: 'user_input' });
   });
 
+  it('create carries the destination URL and the operator-approved CTA (link_data.link and call_to_action come from these)', () => {
+    const withCta = (ctaType: string | undefined) =>
+      policy.evaluate('ads.create_campaign', { ...createArgs, ctaType: 'LEARN_MORE' }, {
+        ...ctx,
+        userSuppliedInput: {
+          ...ctx.userSuppliedInput,
+          creative: { type: 'TEXT', headline: 'h', body: 'b', ...(ctaType ? { ctaType } : {}) },
+        },
+      });
+    expect(withCta('SIGN_UP')).toMatchObject({ allowed: true, args: { landingPageUrl: 'https://example.com/offer', ctaType: 'SIGN_UP' } });
+    // An unknown CTA is never forwarded; the model's own value stays.
+    expect(withCta('BUY_NOW_PLEASE')).toMatchObject({ allowed: true, args: { ctaType: 'LEARN_MORE' } });
+  });
+
   it('normalizes string or null maxResults on web.search without rejecting schema', () => {
     expect(policy.evaluate('web.search', { query: 'organic tea ads', maxResults: '6' }, ctx)).toMatchObject({
       allowed: true,
