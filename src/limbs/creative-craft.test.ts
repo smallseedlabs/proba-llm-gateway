@@ -48,7 +48,7 @@ describe('code enforces invariants only', () => {
 describe('brain critique pass', () => {
   const fake = (content: string | Error): LlmClient =>
     ({ name: 'fake', complete: vi.fn(async () => { if (content instanceof Error) throw content; return { message: { role: 'assistant', content } }; }), ping: vi.fn() }) as unknown as LlmClient;
-  const request = { traceId: '00000000-0000-4000-8000-000000000009', workspaceId: 'w' };
+  const request = { traceId: '00000000-0000-4000-8000-000000000009', workspaceId: 'w', userId: '00000000-0000-4000-8000-000000000008' };
   const draft = { headline: 'h', body: 'b', plan: { platform: 'meta' } };
 
   it('returns the critic feedback on revise and accepts otherwise', async () => {
