@@ -59,6 +59,22 @@ describe('brain critique pass', () => {
     expect(await critiqueCreativeDraft({ llm: fake('{"verdict":"accept"}'), request, draft, guidance: undefined, landingPageUrl: undefined })).toEqual({ verdict: 'accept' });
   });
 
+  it('shows the critic every platform headline and the page facts, so it can review each field per platform', async () => {
+    const llm = fake('{"verdict":"accept"}');
+    await critiqueCreativeDraft({
+      llm,
+      request,
+      draft: { ...draft, variants: [{ platform: 'reddit', headline: 'Reddit hook', body: 'rb', ctaType: 'LEARN_MORE' }] },
+      guidance: undefined,
+      landingPageUrl: 'https://example.com/',
+      pageFacts: 'page title: Example Co | Tagline',
+    });
+    const sent = (llm.complete as ReturnType<typeof vi.fn>).mock.calls[0]![0] as { messages: Array<{ content: string }> };
+    expect(sent.messages[1]!.content).toContain('page title: Example Co | Tagline');
+    expect(sent.messages[1]!.content).toContain('Reddit hook');
+    expect(sent.messages[0]!.content).toMatch(/EACH field/);
+  });
+
   it('fails open: a broken or unavailable critic never blocks a draft', async () => {
     expect(parseCritique('not json')).toEqual({ verdict: 'accept' });
     expect(parseCritique('{"verdict":"revise"}')).toEqual({ verdict: 'accept' });

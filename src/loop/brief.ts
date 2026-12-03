@@ -91,7 +91,9 @@ const CREATIVE_PROCESS =
 export const CREATIVE_CRAFT =
   'Creative standard: "claim-free" limits FACTS only (no invented numbers, outcomes, customers or offers); it does not mean bland. ' +
   'Draft the way the strongest case studies above do, using the specifics in the accepted research and pages you read, and cite the case that shaped your choice in plan.evidence. ' +
-  'Your draft is reviewed by a critique pass against those same cases before the operator sees it; if it sends feedback, redraft with it. Meta headlines must fit 40 characters. Say in rationale which audience pain or aspiration you chose and why.';
+  'Your draft is reviewed by a critique pass against those same cases before the operator sees it; if it sends feedback, redraft with it. Meta headlines must fit 40 characters. Say in rationale which audience pain or aspiration you chose and why. ' +
+  'Write each platform in the plan its own copy: the top-level headline/body is plan.platform\'s and variants carries the others; each gets its own hook, headline and primary text shaped for how people read that platform, and a headline that only restates the page title or tagline is not a headline. Use the brand name exactly as the site spells it. ' +
+  'Meta Feed needs an image. Check creative.list_assets, then if nothing fits call creative.generate_media (kind image, source ai) with a prompt that follows your own visualBrief, and pass the returned URL as imageUrl. The image must not show product screenshots, UI, logos, people claims or numbers that the research does not support. If generation is unavailable, draft without an image and say so in the rationale.';
 
 function autonomousBriefSection(request: HubRunRequest | undefined): string {
   if (!request || !isAutonomousStepType(request.stepType)) return '';

@@ -759,7 +759,9 @@ export class DomainLimbExecutor implements LimbExecutor {
           ? { durationSeconds: call.args.durationSeconds }
           : {}),
       });
-      if (!outcome.ok && (outcome.code === 'media_unconfigured' || outcome.code === 'media_failed') && kind === 'image') {
+      // An image the brain asked to be GENERATED from its own brief is never swapped for unrelated stock; stock is only
+      // a fallback for stock requests (or when research is not accepted yet).
+      if (!outcome.ok && (outcome.code === 'media_unconfigured' || outcome.code === 'media_failed') && kind === 'image' && !(source === 'ai' && researchAccepted)) {
         console.warn('[creative.generate_media] falling back to Wikimedia stock:', {
           requestedSource: source,
           effectiveSource,
@@ -781,7 +783,14 @@ export class DomainLimbExecutor implements LimbExecutor {
         };
       }
       if (!outcome.ok) {
-        return { ok: false, code: outcome.code, message: outcome.message };
+        return {
+          ok: false,
+          code: outcome.code,
+          message:
+            source === 'ai' && outcome.code === 'media_unconfigured'
+              ? `${outcome.message} No image was made: draft without one and say in the rationale that the operator needs to add an image before Meta Feed launch. Do not retry.`
+              : outcome.message,
+        };
       }
       if (outcome.asset.provider === 'fal') {
         this.aiMediaByRun.set(runKey, aiCount + 1);

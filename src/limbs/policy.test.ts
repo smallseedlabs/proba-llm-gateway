@@ -191,6 +191,22 @@ describe('limb policy and domain executor', () => {
     expect(withCta('BUY_NOW_PLEASE')).toMatchObject({ allowed: true, args: { ctaType: 'LEARN_MORE' } });
   });
 
+  it('create uses the copy approved for that campaign\'s platform, and never forwards the variants list', () => {
+    const creative = {
+      type: 'TEXT',
+      headline: 'Meta headline',
+      body: 'Meta body',
+      ctaType: 'LEARN_MORE',
+      variants: [{ platform: 'reddit', headline: 'Reddit headline', body: 'Reddit body', ctaType: 'SIGN_UP' }],
+    };
+    const on = (platform: string) =>
+      policy.evaluate('ads.create_campaign', { ...createArgs, platform }, { ...ctx, userSuppliedInput: { ...ctx.userSuppliedInput, creative } } as never);
+    const reddit = on('reddit');
+    expect(reddit).toMatchObject({ allowed: true, args: { ctaType: 'SIGN_UP', creative: { headline: 'Reddit headline', body: 'Reddit body' } } });
+    expect(JSON.stringify(reddit)).not.toContain('variants');
+    expect(on('meta')).toMatchObject({ allowed: true, args: { creative: { headline: 'Meta headline', body: 'Meta body' } } });
+  });
+
   it('normalizes string or null maxResults on web.search without rejecting schema', () => {
     expect(policy.evaluate('web.search', { query: 'organic tea ads', maxResults: '6' }, ctx)).toMatchObject({
       allowed: true,

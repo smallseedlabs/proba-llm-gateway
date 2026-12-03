@@ -326,6 +326,23 @@ export const VERB_CATALOG: readonly VerbDefinition[] = [
             properties: { text: { type: 'string', maxLength: 300 }, findingId: { type: 'string', maxLength: 128 } },
           },
         },
+        variants: {
+          type: 'array',
+          maxItems: 3,
+          description:
+            'Native copy for every OTHER platform in plan.cells (the top-level headline/body is plan.platform\'s). Each platform gets its own hook, headline and primary text written for how people read that platform; never reuse one platform\'s copy on another.',
+          items: {
+            type: 'object',
+            additionalProperties: false,
+            required: ['platform', 'headline', 'body'],
+            properties: {
+              platform: { type: 'string', enum: ['meta', 'reddit'] },
+              headline: { type: 'string', minLength: 1, maxLength: 300 },
+              body: { type: 'string', minLength: 1, maxLength: 10000 },
+              ctaType: { type: 'string', enum: ['LEARN_MORE', 'WATCH_NOW', 'VIEW_MORE', 'SIGN_UP', 'SHOP_NOW', 'GET_QUOTE', 'DOWNLOAD', 'SUBSCRIBE', 'APPLY_NOW'] },
+            },
+          },
+        },
         landingPageUrl: { type: 'string', minLength: 1, maxLength: 2048 },
         imageUrl: {
           type: 'string',
@@ -357,7 +374,7 @@ export const VERB_CATALOG: readonly VerbDefinition[] = [
         plan: {
           type: 'object',
           description:
-            'The operator only set the goal and the lifetime total; you decide the rest (do not invent floors or ask the operator for platforms, cell count, targeting, copy or creatives): platform (reddit | meta), successMetric (clicks|ctr|cpc|landing_page_views|signups|conversions), successTarget (number over the run), durationDays, dailyBudget (goal currency, inside the spend caps; the total across cells), cells (optional: [{platform, dailyBudget, stage?}] as many as you choose, summing to dailyBudget (the operator lifetime total divided by durationDays); minimums (required for every platform in the plan: [{platform, source: platform_api|research|provisional_try_on_launch|unavailable, minDailyBudget, field (platform_api: the field name from ads.platform_minimums; when the platform currency differs from the goal currency, minDailyBudget is that field converted with fx.rate), url + quote + sourceAmount + sourceCurrency (research: a page you read with web.read; the quote must be verbatim), note}]; checked against your tool results this run; source provisional_try_on_launch keeps a connected platform in the plan when ads.platform_minimums returned not_exposed_by_platform_api or provider_error and no cached/research minimum exists—the minimum is verified at launch, ad-domain retry handles refusals, and run-loop auto-rebalance reallocates to platforms that succeed; source unavailable is only for platforms that truly cannot run); stage 2 = staged rollout, launched only on an approved expansion; platform = a stage-1 cell), evidence [{decision, source: example|research|metrics, ref, note}] (ref = a context item ref or an accepted research finding id), confidence (low|medium|high; low when nothing relevant was found), reasons {field: "chose X because Y"; reasons.platforms and reasons.rollout explain the platform and staging choice}.',
+            'The operator only set the goal and the lifetime total; you decide the rest (do not invent floors or ask the operator for platforms, cell count, targeting, copy or creatives): platform (reddit | meta), successMetric (clicks|ctr|cpc|landing_page_views|signups|conversions), successTarget (number over the run), durationDays, dailyBudget (goal currency, inside the spend caps; the total across cells), cells (optional: [{platform, dailyBudget, stage?}] as many as you choose, summing to dailyBudget (the operator lifetime total divided by durationDays); minimums (required for every platform in the plan: [{platform, source: platform_api|research|provisional_try_on_launch|unavailable, minDailyBudget, field (platform_api: the field name from ads.platform_minimums; when the platform currency differs from the goal currency, minDailyBudget is that field converted with fx.rate), url + quote + sourceAmount + sourceCurrency (research: a page you read with web.read; the quote must be verbatim), note}]; checked against your tool results this run; source provisional_try_on_launch keeps a connected platform in the plan when ads.platform_minimums returned not_exposed_by_platform_api or provider_error and no cached/research minimum exists—the minimum is verified at launch, ad-domain retry handles refusals, and run-loop auto-rebalance reallocates to platforms that succeed; source unavailable is only for platforms that truly cannot run); stage 2 = staged rollout, launched only on an approved expansion; platform = a stage-1 cell), evidence [{decision (a short whole-phrase card title, at most 80 characters), source: example|research|metrics, ref, note}] (ref = a context item ref or an accepted research finding id), confidence (low|medium|high; low when nothing relevant was found), reasons {field: "chose X because Y"; reasons.platforms and reasons.rollout explain the platform and staging choice}.',
         },
       },
     },
