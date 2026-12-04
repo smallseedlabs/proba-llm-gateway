@@ -243,4 +243,49 @@ describe('limb policy and domain executor', () => {
       args: { probaCampaignId: 'camp-1', dailyBudget: 5, lifetimeBudget: 35 },
     });
   });
+
+  it('omits approved Meta interests when creating a Reddit campaign while preserving shared targeting and Meta interests', () => {
+    const targetingCtx = {
+      ...ctx,
+      userSuppliedInput: {
+        ...ctx.userSuppliedInput,
+        targeting: {
+          geolocations: ['GB'],
+          languages: ['en'],
+          interests: ['Enterprise software', 'Small business'],
+        },
+      },
+    } as never;
+
+    const reddit = policy.evaluate(
+      'ads.create_campaign',
+      { ...createArgs, platform: 'reddit', targeting: { communities: ['r/discordapp'] } },
+      targetingCtx
+    );
+    expect(reddit).toMatchObject({
+      allowed: true,
+      args: {
+        platform: 'reddit',
+        targeting: {
+          geolocations: ['GB'],
+          languages: ['en'],
+          communities: ['r/discordapp'],
+        },
+      },
+    });
+    expect((reddit as { args: { targeting?: Record<string, unknown> } }).args.targeting).not.toHaveProperty('interests');
+
+    const meta = policy.evaluate('ads.create_campaign', { ...createArgs, platform: 'meta' }, targetingCtx);
+    expect(meta).toMatchObject({
+      allowed: true,
+      args: {
+        platform: 'meta',
+        targeting: {
+          geolocations: ['GB'],
+          languages: ['en'],
+          interests: ['Enterprise software', 'Small business'],
+        },
+      },
+    });
+  });
 });

@@ -152,18 +152,30 @@ export class CatalogPolicyEngine implements PolicyEngine {
       if (creative.type === 'IMAGE' && !imageUrl) {
         return { allowed: false, code: 'user_input', reason: 'creative.mediaUrl must be a public https URL supplied by the operator' };
       }
+      const callPlatform = typeof rawArgs.platform === 'string' ? rawArgs.platform.trim().toLowerCase() : undefined;
       const baseTargeting = ctx.userSuppliedInput?.targeting;
+      const platformBaseTargeting = (() => {
+        if (!baseTargeting) return undefined;
+        if (callPlatform === 'reddit' && 'interests' in baseTargeting) {
+          const rest = { ...baseTargeting };
+          delete (rest as Record<string, unknown>).interests;
+          return rest;
+        }
+        return baseTargeting;
+      })();
       const callTargeting = isRecord(rawArgs.targeting) ? rawArgs.targeting : undefined;
       // The operator-approved targeting is authoritative: a call may add fields but never replaces or
       // removes an approved one (so approved targeting cannot be narrowed between plan and launch).
+      // Meta's free-text `interests` are omitted on Reddit, where only platform-valid targeting applies.
       const mergedTargeting =
-        baseTargeting || callTargeting ? { ...(callTargeting ?? {}), ...(baseTargeting ?? {}) } : undefined;
+        platformBaseTargeting || callTargeting
+          ? { ...(callTargeting ?? {}), ...(platformBaseTargeting ?? {}) }
+          : undefined;
       // The CTA the operator approved on the card is authoritative: Ads reads ctaType from the create args, not from the
       // creative, and otherwise falls back to LEARN_MORE whatever was approved.
       // Copy approved for this campaign's platform replaces the main copy (each platform has its own approved copy);
       // `variants` itself never goes on to Ads.
       const { variants, ...mainCreative } = creative as typeof creative & { variants?: Array<{ platform: string; headline: string; body: string; ctaType?: string }> };
-      const callPlatform = typeof rawArgs.platform === 'string' ? rawArgs.platform.trim().toLowerCase() : undefined;
       const variant = callPlatform ? variants?.find((v) => v.platform === callPlatform) : undefined;
       const forPlatform = variant
         ? { ...mainCreative, headline: variant.headline, body: variant.body, ...(variant.ctaType ? { ctaType: variant.ctaType } : {}) }
