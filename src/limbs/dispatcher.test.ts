@@ -804,4 +804,62 @@ describe('creative tools invariants', () => {
     expect(saveVerb.requiresApproval).toBe(false);
     expect(saveVerb.risk).toBe('low');
   });
+
+  it('uses operator-approved plan/oneClick bounds instead of an earlier pre-minimums lastPlannerResult dailyBudget', async () => {
+    const adsExecute = vi.fn().mockResolvedValue({
+      ok: true,
+      data: { commandId: 'cmd-discord', probaCampaignId: 'camp-discord', status: 'succeeded' },
+    });
+    const executor = new DomainLimbExecutor({ execute: adsExecute } as never, await acceptedResearchRuntime());
+    const createVerb = verbByName('ads.create_campaign')!;
+
+    const res = await executor.execute(
+      {
+        callId: 'c-discord',
+        verb: createVerb,
+        args: {
+          name: 'Discord Meta Cell',
+          landingPageUrl: TEST_LANDING_URL,
+          dailyBudget: 3.84,
+          lifetimeBudget: 19.2,
+          currency: 'GBP',
+          platform: 'meta',
+          objective: 'OUTCOME_TRAFFIC',
+          schedule: {
+            startTime: new Date(Date.now() + 3_600_000).toISOString(),
+            endTime: new Date(Date.now() + 5 * 86_400_000).toISOString(),
+          },
+        },
+        idempotencyKey: 'k-discord',
+      },
+      {
+        workspaceId: 'seedbed',
+        userId: TEST_USER_ID,
+        goalId: TEST_GOAL_ID,
+        threadId: TEST_THREAD_ID,
+        traceId: 'trace-discord',
+        signal: new AbortController().signal,
+        approval: { status: 'granted', resume: { askId: 'a-discord', choice: 'approve' } },
+        domainState: {
+          lastPlannerResult: {
+            dailyBudget: 3.57,
+            totalBudget: 25,
+            platforms: ['meta', 'reddit'],
+            objective: 'OUTCOME_TRAFFIC',
+          },
+          approvedPlan: {
+            durationDays: 5,
+            lifetimeBudget: 24.55,
+            cells: [
+              { platform: 'meta', dailyBudget: 3.84 },
+              { platform: 'reddit', dailyBudget: 1.07 },
+            ],
+          },
+        },
+      }
+    );
+
+    expect(res.ok).toBe(true);
+    expect(adsExecute).toHaveBeenCalledTimes(1);
+  });
 });

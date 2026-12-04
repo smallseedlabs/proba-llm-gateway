@@ -915,8 +915,48 @@ export class DomainLimbExecutor implements LimbExecutor {
       }
       let args = call.args;
       if (call.verb.name === 'ads.create_campaign') {
+        const approved = isRecord(ctx.domainState.approvedPlan) ? ctx.domainState.approvedPlan : undefined;
+        const oneClick = isRecord(ctx.domainState.oneClick) ? ctx.domainState.oneClick : undefined;
         const lastPlan = ctx.domainState.lastPlannerResult as PlannerBoundsPlan | undefined;
-        if (lastPlan) {
+        // Operator-approved plan/oneClick bounds supersede an earlier pre-minimums ads.plan estimate.
+        const effectivePlan: PlannerBoundsPlan | undefined =
+          approved || oneClick
+            ? (() => {
+                const src = approved ?? oneClick!;
+                const rawCells = Array.isArray(src.cells) ? (src.cells as Array<Record<string, unknown>>) : [];
+                const cellDailySum = rawCells.reduce(
+                  (sum, c) =>
+                    sum + (typeof c.dailyBudget === 'number' && Number.isFinite(c.dailyBudget) ? c.dailyBudget : 0),
+                  0
+                );
+                const approvedDaily =
+                  cellDailySum > 0
+                    ? Number(cellDailySum.toFixed(2))
+                    : typeof src.dailyBudget === 'number' && Number.isFinite(src.dailyBudget)
+                      ? src.dailyBudget
+                      : lastPlan?.dailyBudget;
+                const platforms =
+                  rawCells.length > 0
+                    ? rawCells.map((c) => c.platform).filter((p): p is string => typeof p === 'string')
+                    : typeof src.platform === 'string'
+                      ? [src.platform]
+                      : lastPlan?.platforms ?? [];
+                if (approvedDaily === undefined || platforms.length === 0) return lastPlan;
+                return {
+                  ...(lastPlan ?? {}),
+                  dailyBudget: approvedDaily,
+                  totalBudget:
+                    typeof src.lifetimeBudget === 'number' ? src.lifetimeBudget : lastPlan?.totalBudget ?? approvedDaily,
+                  platforms,
+                  objective:
+                    typeof src.objective === 'string'
+                      ? src.objective
+                      : lastPlan?.objective ??
+                        (typeof call.args.objective === 'string' ? call.args.objective : 'OUTCOME_TRAFFIC'),
+                } as PlannerBoundsPlan;
+              })()
+            : lastPlan;
+        if (effectivePlan) {
           const prevCreated = Array.isArray(ctx.domainState.createdCampaigns)
             ? (ctx.domainState.createdCampaigns as Array<{ dailyBudget?: unknown }>)
             : [];
@@ -924,7 +964,7 @@ export class DomainLimbExecutor implements LimbExecutor {
             (sum, item) => sum + (typeof item.dailyBudget === 'number' ? item.dailyBudget : 0),
             0
           );
-          const boundsCheck = validateAgainstPlannerBounds(call.args, lastPlan, priorDailySum);
+          const boundsCheck = validateAgainstPlannerBounds(call.args, effectivePlan, priorDailySum);
           if (!boundsCheck.ok) {
             return boundsCheck;
           }
