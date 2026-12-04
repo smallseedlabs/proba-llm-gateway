@@ -44,7 +44,7 @@ describe('creative.draft_post checks', () => {
     expect(checkCreativeDraft({ ...ok, headline: 'Trailhead 2 boots for wet trails' }, base).ok).toBe(true);
   });
 
-  it('enforces exact brand casing when the draft mentions a brand from research and attaches validated landing-page images', () => {
+  it('enforces exact brand casing; a page image is used only when the brain chooses it, with a recorded decision', () => {
     const withAssets = {
       ...base,
       research: {
@@ -57,16 +57,22 @@ describe('creative.draft_post checks', () => {
       ok: false,
       code: 'creative_invalid',
     });
-    const autoAttached = checkCreativeDraft({ ...ok, headline: 'Built by Small Seed Labs for wet trails' }, withAssets);
-    expect(autoAttached).toMatchObject({
-      ok: true,
-      draft: { imageUrl: 'https://example.com/og.png' },
+    const noImage = checkCreativeDraft({ ...ok, headline: 'Built by Small Seed Labs for wet trails' }, withAssets);
+    expect(noImage.ok).toBe(true);
+    if (noImage.ok) expect(noImage.draft.imageUrl).toBeUndefined();
+    const decision = { choice: 'page_image', reason: 'The hero shows a muddy trail, which is the hook.' };
+    expect(checkCreativeDraft({ ...ok, imageUrl: 'https://cdn.example.com/hero.jpg' }, withAssets)).toMatchObject({
+      ok: false,
+      reason: expect.stringContaining('imageDecision'),
     });
-    const explicit = checkCreativeDraft({ ...ok, imageUrl: 'https://cdn.example.com/hero.jpg' }, withAssets);
+    const explicit = checkCreativeDraft({ ...ok, imageUrl: 'https://cdn.example.com/hero.jpg', imageDecision: decision }, withAssets);
     expect(explicit).toMatchObject({
       ok: true,
-      draft: { imageUrl: 'https://cdn.example.com/hero.jpg' },
+      draft: { imageUrl: 'https://cdn.example.com/hero.jpg', imageDecision: { choice: 'page_image' } },
     });
+    expect(
+      checkCreativeDraft({ ...ok, imageUrl: 'https://v3.fal.media/x.png', imageDecision: { ...decision, choice: 'page_image' } }, withAssets)
+    ).toMatchObject({ ok: false });
     expect(checkCreativeDraft({ ...ok, imageUrl: 'https://example.com/unverified.png' }, withAssets)).toMatchObject({
       ok: false,
       code: 'creative_invalid',
@@ -147,6 +153,7 @@ describe('plan card sections (targeting + defaults)', () => {
       {
         ...ok,
         imageUrl: 'https://upload.wikimedia.org/wikipedia/commons/a/ab/Studio.jpg',
+        imageDecision: { choice: 'reused_asset', assetId: 'ast_1', reason: 'Library stock photo of the studio, matches the hook.' },
         plan: { successMetric: 'clicks', platform: 'meta' },
       },
       base

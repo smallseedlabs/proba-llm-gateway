@@ -70,6 +70,8 @@ export interface CheckedDraft {
   imageUrl?: string;
   /** Where the image that will be sent comes from, so the card and rationale name the real one. */
   imageSource?: 'landing_page' | 'generated';
+  /** How the image was chosen (reuse-first), recorded on the run. */
+  imageDecision?: { choice: 'reused_asset' | 'page_image' | 'generated'; assetId?: string; reason: string };
   /** Optional HTTPS video URL for Meta/Reddit video ads. */
   videoUrl?: string;
   /** Call-to-action button for visual/Meta/Reddit ads. */
@@ -307,8 +309,27 @@ export function checkCreativeDraft(raw: Record<string, unknown>, input: DraftChe
       };
     }
     imageUrl = candidate;
-  } else if (allowedImages.length > 0) {
-    imageUrl = allowedImages[0];
+  }
+  // Invariant: a chosen image carries a recorded decision (reused asset, page image or generated, and why).
+  let imageDecision: CheckedDraft['imageDecision'];
+  if (imageUrl) {
+    const d = raw.imageDecision;
+    const choices = ['reused_asset', 'page_image', 'generated'] as const;
+    if (!isRecord(d) || !choices.includes(d.choice as (typeof choices)[number]) || typeof d.reason !== 'string' || d.reason.trim().length < 10) {
+      return {
+        ok: false,
+        code: 'creative_invalid',
+        reason: 'imageUrl needs imageDecision {choice: reused_asset|page_image|generated, assetId?, reason}: say which image you chose and why it fits the hook',
+      };
+    }
+    if (d.choice === 'page_image' && !allowedImages.includes(imageUrl)) {
+      return { ok: false, code: 'creative_invalid', reason: 'imageDecision.choice is page_image but imageUrl is not one of the page\'s validated images' };
+    }
+    imageDecision = {
+      choice: d.choice as (typeof choices)[number],
+      ...(typeof d.assetId === 'string' && d.assetId.trim() ? { assetId: d.assetId.trim().slice(0, 128) } : {}),
+      reason: d.reason.trim().slice(0, 600),
+    };
   }
 
   const rawClaims = raw.claims === undefined ? [] : raw.claims;
@@ -413,6 +434,7 @@ export function checkCreativeDraft(raw: Record<string, unknown>, input: DraftChe
       landingPageUrl: userUrl,
       ...(imageUrl ? { imageUrl } : {}),
       ...(imageSource ? { imageSource } : {}),
+      ...(imageDecision ? { imageDecision } : {}),
       ...(videoUrlRaw ? { videoUrl: videoUrlRaw } : {}),
       ...(ctaType ? { ctaType } : {}),
       ...(visualBrief ? { visualBrief } : {}),

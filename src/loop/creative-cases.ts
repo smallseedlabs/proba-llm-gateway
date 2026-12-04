@@ -114,6 +114,39 @@ export function formatCasesForBrief(cases: readonly CreativeCaseEntry[]): string
   return header + caseText.trim();
 }
 
+const MAX_IMAGE_CASES = 3;
+
+/** Query for ad-image cases: the goal and page pain, framed as a visual-concept search. */
+export function imageCaseContext(ctx: CreativeCaseContext): CreativeCaseContext {
+  return {
+    goalText: `Ad image visual concept that shows the reader's pain or outcome (not a brand-name pun, not generic stock, not a product screenshot): ${ctx.goalText}`.slice(0, 260),
+    researchFindings: ctx.researchFindings,
+  };
+}
+
+/** Image cases keep the whole visual concept / hook tie / format (the generic 150-char clip would cut them off). */
+function compactImageCase(c: CreativeCaseEntry): string {
+  const lines = [`### ${c.title}`];
+  if (c.id) lines.push(`Ref: case:${c.id}`);
+  if (c.weakExample) lines.push(`Weak: ${c.weakExample.slice(0, 200)}`);
+  lines.push(c.strongExample.slice(0, 520));
+  lines.push(`Why: ${c.whyItWorks.slice(0, 220)}`);
+  return lines.join('\n');
+}
+
+/** Image cases (visual concept, tie to hook, format, anti-patterns) for the visual brief and the critique pass. */
+export function formatImageCasesForBrief(cases: readonly CreativeCaseEntry[]): string {
+  const picked = cases.filter((c) => c.title.startsWith('Ad image:') || c.principles.includes('ad-image')).slice(0, MAX_IMAGE_CASES);
+  if (picked.length === 0) return '';
+  let text = '\n\n[image cases]\nWhat good and bad ad images look like (judge your image choice and visual brief against these; cite one as {source:"example", ref:"case:<id>"} when it shaped the image):\n\n';
+  for (const c of picked) {
+    const compact = compactImageCase(c);
+    if (text.length + compact.length > MAX_TOTAL_CASE_TEXT_CHARS) break;
+    text += compact + '\n\n';
+  }
+  return text.trimEnd();
+}
+
 /** Verbs whose successful results expose citable creative case ids. */
 const CASE_SEARCH_VERBS = new Set(['creative.search_cases', 'creative.search']);
 

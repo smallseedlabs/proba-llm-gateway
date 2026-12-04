@@ -83,16 +83,27 @@ describe('creative rationale matches the image actually sent', () => {
   const base = { userLandingPageUrl: 'https://example.com/post/1', research };
   const draft = { headline: 'Watch the new video', body: 'A day in the city.' };
   it('refuses a rationale that promises a generated image while a landing-page image is sent', () => {
-    const r = checkCreativeDraft({ ...draft, rationale: 'The page image was rejected, so I will generate a matching vertical cover instead.' }, base);
+    const r = checkCreativeDraft(
+      { ...draft, imageUrl: 'https://cdn.example.com/cover.jpg', imageDecision: { choice: 'page_image', reason: 'The page cover shows the city.' }, rationale: 'The page image was rejected, so I will generate a matching vertical cover instead.' },
+      base
+    );
     expect(r).toMatchObject({ ok: false, code: 'creative_invalid' });
     if (!r.ok) expect(r.reason).toMatch(/cdn\.example\.com\/cover\.jpg/);
   });
   it('accepts the promise when the image really is generated', () => {
-    const r = checkCreativeDraft({ ...draft, imageUrl: 'https://v3.fal.media/files/x.png', rationale: 'I will generate a vertical cover and use it.' }, base);
+    const r = checkCreativeDraft(
+      { ...draft, imageUrl: 'https://v3.fal.media/files/x.png', imageDecision: { choice: 'generated', reason: 'No page image showed the city at night.' }, rationale: 'I will generate a vertical cover and use it.' },
+      base
+    );
     expect(r).toMatchObject({ ok: true, draft: { imageSource: 'generated' } });
   });
   it('labels a landing-page image so the card can name it', () => {
-    expect(checkCreativeDraft({ ...draft, rationale: 'Uses the post image from the page.' }, base)).toMatchObject({ ok: true, draft: { imageUrl: 'https://cdn.example.com/cover.jpg', imageSource: 'landing_page' } });
+    expect(
+      checkCreativeDraft(
+        { ...draft, imageUrl: 'https://cdn.example.com/cover.jpg', imageDecision: { choice: 'page_image', reason: 'The page cover shows the city.' }, rationale: 'Uses the post image from the page.' },
+        base
+      )
+    ).toMatchObject({ ok: true, draft: { imageUrl: 'https://cdn.example.com/cover.jpg', imageSource: 'landing_page', imageDecision: { choice: 'page_image' } } });
   });
 });
 
