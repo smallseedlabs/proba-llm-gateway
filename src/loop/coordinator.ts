@@ -35,6 +35,9 @@ import { LlmClientError, type LlmClient } from '../ports/llm-client.js';
 import type { PolicyEngine } from '../ports/policy.js';
 import type { RunRecord, RunStore } from '../ports/run-store.js';
 import type { VerifiedCaller } from '../ports/auth.js';
+
+/** Run deadline when the request does not set budget.deadlineMs. The creative loop (assets, generation, critique rounds) needs more than 90s; the hub's client timeout must stay above this. */
+export const DEFAULT_RUN_DEADLINE_MS = 180_000;
 import { verifyForwardedActAs } from '../auth/act-as.js';
 import type { HubRunRequest, RunSnapshot, RunStatus } from '../types/run.js';
 import { emptyUsageTotals } from '../types/usage.js';
@@ -205,7 +208,7 @@ export class LoopCoordinator {
     }
 
     const cancellation = new RunCancellation(signal);
-    const deadlineMs = request.budget?.deadlineMs ?? 90_000;
+    const deadlineMs = request.budget?.deadlineMs ?? DEFAULT_RUN_DEADLINE_MS;
     new RunDeadline(new Date(this.deps.clock.now().getTime() + deadlineMs)).link(cancellation);
 
     if (!record) {
