@@ -9,6 +9,8 @@ export type ImageCandidateKind = (typeof IMAGE_CANDIDATE_KINDS)[number];
 export interface ImageCandidate {
   kind: ImageCandidateKind;
   url: string;
+  /** og:image:alt / twitter:image:alt / img alt the page itself gives (untrusted text, for the brain to judge relevance). */
+  alt?: string;
 }
 
 const ICONISH = /favicon|icon|sprite|pixel|tracking|1x1|badge|avatar/i;
@@ -19,6 +21,29 @@ export function hostOf(value: string): string | undefined {
   } catch {
     return undefined;
   }
+}
+
+const MULTI_PART_SUFFIXES = ['co.uk', 'org.uk', 'ac.uk', 'gov.uk', 'com.au', 'net.au', 'org.au', 'co.nz', 'co.in', 'co.za', 'com.br', 'co.jp'];
+
+/** The brand label of a host: "smallseedlabs" for smallseedlabs.co.uk and www.smallseedlabs.com. */
+export function brandLabelOf(host: string): string | undefined {
+  const h = host.toLowerCase().replace(/^www\./, '');
+  const suffix = MULTI_PART_SUFFIXES.find((s) => h.endsWith(`.${s}`));
+  const rest = suffix ? h.slice(0, -(suffix.length + 1)) : h.split('.').slice(0, -1).join('.');
+  const label = rest.split('.').pop();
+  return label && label.length >= 3 ? label : undefined;
+}
+
+/**
+ * The page's own og:image / twitter:image may sit on the same brand under another TLD (the site declares it in its own
+ * meta tags, e.g. smallseedlabs.co.uk -> smallseedlabs.com/og-image.png). Only for page-declared meta images.
+ */
+export function isSameBrandSite(candidateUrl: string, landingPageUrl: string): boolean {
+  const a = hostOf(candidateUrl);
+  const b = hostOf(landingPageUrl);
+  if (!a || !b) return false;
+  const la = brandLabelOf(a);
+  return Boolean(la) && la === brandLabelOf(b);
 }
 
 /** Same registrable site: exact host (www-stripped) or a subdomain of it. */
@@ -120,14 +145,15 @@ function heroSrc(html: string, baseUrl: string): string | undefined {
 export function extractImageCandidates(html: string, landingPageUrl: string): ImageCandidate[] {
   const out: ImageCandidate[] = [];
   const seen = new Set<string>();
-  const add = (kind: ImageCandidateKind, raw: string | undefined) => {
+  const add = (kind: ImageCandidateKind, raw: string | undefined, alt?: string) => {
     const url = raw ? resolvePageUrl(raw, landingPageUrl) : undefined;
     if (!url || seen.has(url)) return;
     seen.add(url);
-    out.push({ kind, url });
+    const cleanAlt = alt?.replace(/\s+/g, ' ').trim().slice(0, 200);
+    out.push({ kind, url, ...(cleanAlt ? { alt: cleanAlt } : {}) });
   };
-  add('og:image', metaContent(html, ['og:image', 'og:image:url']));
-  add('twitter:image', metaContent(html, ['twitter:image', 'twitter:image:src']));
+  add('og:image', metaContent(html, ['og:image', 'og:image:url']), metaContent(html, ['og:image:alt']));
+  add('twitter:image', metaContent(html, ['twitter:image', 'twitter:image:src']), metaContent(html, ['twitter:image:alt']));
   add('hero', heroSrc(html, landingPageUrl));
   return out;
 }
@@ -152,8 +178,14 @@ export function parseBrandNameFromFinding(text: string): string | undefined {
   return name || undefined;
 }
 
-export function imageSourceExcerpt(kind: ImageCandidateKind, width: number, height: number): string {
-  return `page image (${kind}) ${width}x${height}`;
+export function imageSourceExcerpt(kind: ImageCandidateKind, width: number, height: number, alt?: string): string {
+  return `page image (${kind}) ${width}x${height}${alt ? `; alt: ${alt}` : ''}`;
+}
+
+/** The page's own alt text recorded in the source excerpt, if any. */
+export function parseImageAlt(excerpt: string | undefined): string | undefined {
+  const m = excerpt?.match(/; alt: (.+)$/);
+  return m?.[1]?.trim() || undefined;
 }
 
 export function parseImageExcerpt(excerpt: string | undefined): { width?: number; height?: number } {

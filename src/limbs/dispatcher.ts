@@ -23,6 +23,7 @@ import { executeFxRate } from '../research/fx-rate.js';
 import { enforceLearningVerb, enforceLearningSource, enforceLearningBudget, updateLearningBudget } from '../loop/learning-enforcement.js';
 import type { LearningRunConstraints } from '../loop/learning-flow.js';
 import type { LearningNeedsPort } from '../learning/needs-port.js';
+import { isPageImageSourceId, parseImageAlt, parseImageExcerpt } from '../research/page-assets.js';
 import { fetchHubGoalCostTotal, listHubAssets, recordHubPaidAction, saveHubAsset } from '../media/asset-store.js';
 import { fetchWikimediaStock, generateCreativeMedia, type MediaAspectRatio, type MediaKind, type MediaQuality, type MediaSource } from '../media/provider.js';
 import type { ResearchArtifact } from '../types/research.js';
@@ -249,6 +250,26 @@ function resolveCreateDefaults(
 export class DomainLimbExecutor implements LimbExecutor {
   readonly name = 'domain';
   private readonly aiMediaByRun = new Map<string, number>();
+
+  /** The operator page's own validated images from the accepted research (url, kind, size, the page's alt text). */
+  private async acceptedPageImages(ctx: LimbExecutionContext): Promise<Array<{ url: string; kind: string; width?: number; height?: number; alt?: string }>> {
+    if (!this.research?.store) return [];
+    const pageUrl =
+      typeof ctx.domainState.landingPageUrl === 'string'
+        ? ctx.domainState.landingPageUrl
+        : typeof ctx.domainState.url === 'string'
+          ? ctx.domainState.url
+          : this.gatheredUrlByRun.get(ctx.traceId);
+    if (!pageUrl) return [];
+    const artifact = await lookupCurrentArtifact(this.research.store, bindingFromCtx(ctx), pageUrl);
+    if (!artifact || artifact.status !== 'accepted') return [];
+    return artifact.sources
+      .filter((src) => isPageImageSourceId(src.sourceId))
+      .map((src) => {
+        const alt = parseImageAlt(src.excerpt);
+        return { url: src.url, kind: src.sourceId.replace(/^img-/, ''), ...parseImageExcerpt(src.excerpt), ...(alt ? { alt } : {}) };
+      });
+  }
   private readonly gatheredUrlByRun = new Map<string, string>();
   private readonly goalCostLedger = new GoalCostLedger();
   private readonly creativeLearningsByRun = new Map<string, number>();
@@ -666,10 +687,41 @@ export class DomainLimbExecutor implements LimbExecutor {
       if (!listed.ok) {
         return { ok: false, code: listed.code, message: listed.message };
       }
-      return { ok: true, data: { assets: listed.assets, count: listed.assets.length } };
+      // Reuse-first: the brain sees past library assets AND the page's own validated images, with what each shows,
+      // and judges relevance itself. Code only records what was offered so the decision can be checked and critiqued.
+      const pageImages = await this.acceptedPageImages(ctx);
+      const notes = mediaNotesOf(ctx);
+      const assets = listed.assets.map((a) => {
+        notes[a.url] = { origin: 'library', assetId: a.id, description: [a.title, a.description, a.prompt].filter(Boolean).join(' | ').slice(0, 600) };
+        return {
+          assetId: a.id,
+          url: a.url,
+          kind: a.kind,
+          aspectRatio: a.aspectRatio,
+          provider: a.provider,
+          title: a.title,
+          description: a.description,
+          prompt: a.prompt,
+          tags: a.tags,
+          curationStatus: a.curationStatus,
+          timesUsed: a.timesUsed,
+          createdAt: a.createdAt,
+        };
+      });
+      for (const img of pageImages) notes[img.url] = { origin: 'page', description: img.alt ?? `page ${img.kind}` };
+      ctx.domainState.assetsReviewed = true;
+      return { ok: true, data: { assets, count: assets.length, pageImages } };
     }
     if (call.verb.name === 'creative.generate_media') {
       const kind = (call.args.kind === 'video' ? 'video' : 'image') as MediaKind;
+      if (ctx.domainState.assetsReviewed !== true) {
+        return {
+          ok: false,
+          code: 'assets_not_reviewed',
+          message:
+            'Call creative.list_assets first: it returns past library assets and the page\'s own images. Reuse one if it fits the hook and is good enough; generate only when none does.',
+        };
+      }
       const prompt = typeof call.args.prompt === 'string' ? call.args.prompt.trim() : '';
       const aspectRatio = typeof call.args.aspectRatio === 'string' ? (call.args.aspectRatio as MediaAspectRatio) : undefined;
       // Dedupe check against existing workspace assets before billing fal.ai
@@ -693,11 +745,11 @@ export class DomainLimbExecutor implements LimbExecutor {
       const source = typeof call.args.source === 'string' ? (call.args.source as MediaSource) : 'auto';
       const runKey = ctx.traceId;
       const aiCount = this.aiMediaByRun.get(runKey) ?? 0;
-      if ((source === 'ai' || source === 'auto') && aiCount >= 1) {
+      if ((source === 'ai' || source === 'auto') && aiCount >= MAX_AI_MEDIA_PER_RUN) {
         return {
           ok: false,
           code: 'ai_media_cap',
-          message: 'Per-run AI generation cap reached (1 fal.ai asset per run). Reuse an existing Studio asset or free stock.',
+          message: `Per-run AI generation cap reached (${MAX_AI_MEDIA_PER_RUN} fal.ai assets: one image and at most two regenerations). Use the best image you already have, or none.`,
         };
       }
       let researchAccepted = true;
@@ -730,18 +782,25 @@ export class DomainLimbExecutor implements LimbExecutor {
         if (!capCheck.allowed) {
           return { ok: false, code: capCheck.code, message: capCheck.reason };
         }
+        // The brain states why nothing existing fits; code never fills in a justification on its behalf.
+        const justification = call.args.justification as PaidActionJustification | undefined;
+        const evidence = typeof call.args.evidence === 'string' ? call.args.evidence.trim() : '';
+        if (!justification || evidence.length < 20) {
+          return {
+            ok: false,
+            code: 'spend_gate_denied',
+            message:
+              'Paid generation needs justification (no_usable_site_image | format_mismatch | existing_asset_rejected_quality | user_requested, the last only when the operator asked) and evidence naming the library assets and page images you reviewed and why none fits the hook.',
+          };
+        }
+        const pageImageCount = kind === 'image' ? (await this.acceptedPageImages(ctx)).length : 0;
         const gate = evaluateSpendGate({
           goalId: goalKey,
           actionType: 'media_generate',
           estimatedCostUsd,
-          justification:
-            (call.args.justification as PaidActionJustification | undefined) ??
-            (source === 'ai' ? 'user_requested' : 'no_usable_site_image'),
-          evidence:
-            typeof call.args.evidence === 'string' && call.args.evidence.trim().length > 0
-              ? call.args.evidence
-              : `source=${source}; existingAssets=${existing.ok ? existing.assets.length : 0}`,
-          hasUsableExistingImage: existing.ok && existing.assets.some((a) => a.kind === 'image'),
+          justification,
+          evidence,
+          hasUsableExistingImage: (existing.ok && existing.assets.some((a) => a.kind === 'image')) || pageImageCount > 0,
         });
         if (!gate.allowed) {
           return { ok: false, code: gate.code, message: gate.reason };
@@ -802,12 +861,10 @@ export class DomainLimbExecutor implements LimbExecutor {
             userId: ctx.userId,
             actionType: 'media_generate',
             estimatedCostUsd,
-            justification:
-              (call.args.justification as PaidActionJustification | undefined) ??
-              (source === 'ai' ? 'user_requested' : 'no_usable_site_image'),
+            justification: (call.args.justification as PaidActionJustification | undefined) ?? 'existing_asset_rejected_quality',
             evidence:
               typeof call.args.evidence === 'string' && call.args.evidence.trim().length > 0
-                ? call.args.evidence
+                ? `${call.args.evidence.trim()} [provider=fal; model=${outcome.asset.model}]`
                 : `provider=fal; model=${outcome.asset.model}; kind=${kind}`,
           });
         }
@@ -826,6 +883,11 @@ export class DomainLimbExecutor implements LimbExecutor {
         useCases: strArr(call.args.useCases),
         ...(typeof call.args.parentAssetId === 'string' ? { parentAssetId: call.args.parentAssetId } : {}),
       });
+      mediaNotesOf(ctx)[outcome.asset.url] = {
+        origin: outcome.asset.provider === 'fal' ? 'generated' : 'stock',
+        ...(saved ? { assetId: saved.id } : {}),
+        description: [call.args.title, call.args.description, prompt].filter((x) => typeof x === 'string' && x).join(' | ').slice(0, 600),
+      };
       return {
         ok: true,
         data: {
@@ -1008,4 +1070,23 @@ export class DomainLimbExecutor implements LimbExecutor {
     }
     return { ok: true, artifact };
   }
+}
+
+/** At most one generated image plus two regenerations per run (about $0.04 each). */
+export const MAX_AI_MEDIA_PER_RUN = 3;
+
+export interface MediaNote {
+  origin: 'library' | 'page' | 'generated' | 'stock';
+  assetId?: string;
+  /** What the image shows, from the library record, the page alt text, or the generation prompt; read by the critique pass. */
+  description: string;
+}
+
+/** url -> what the run knows about that image (for the image decision record and the critique pass). */
+export function mediaNotesOf(ctx: { domainState: Record<string, unknown> }): Record<string, MediaNote> {
+  const existing = ctx.domainState.mediaNotes;
+  if (existing && typeof existing === 'object' && !Array.isArray(existing)) return existing as Record<string, MediaNote>;
+  const fresh: Record<string, MediaNote> = {};
+  ctx.domainState.mediaNotes = fresh;
+  return fresh;
 }

@@ -7,6 +7,8 @@ import {
   exampleAllowlistForRun,
   fetchRelevantCases,
   formatCasesForBrief,
+  formatImageCasesForBrief,
+  imageCaseContext,
   rememberRetrievedCases,
   type CreativeCaseContext,
 } from './creative-cases.js';
@@ -53,7 +55,7 @@ import type { ApprovalGate } from '../ports/approval.js';
 import type { ContextPort } from '../ports/context.js';
 import { ContextClientError } from '../ports/context.js';
 import type { LimbExecutor } from '../ports/limbs.js';
-import { critiqueCreativeDraft, MAX_CRITIQUE_REVISIONS } from './creative-critique.js';
+import { type CritiqueImage, critiqueCreativeDraft, MAX_CRITIQUE_REVISIONS } from './creative-critique.js';
 import { LlmClientError, type LlmClient } from '../ports/llm-client.js';
 import type { PolicyEngine } from '../ports/policy.js';
 import type { LlmTurnRecord, PendingApproval, RunRecord, ToolTurnRecord } from '../ports/run-store.js';
@@ -328,9 +330,13 @@ export async function runBoundedLoop(
         };
         
         const retrieval = await fetchRelevantCases(deps.knowledge, caseContext, cancellation.signal);
-        creativeCasesText = formatCasesForBrief(retrieval.cases);
+        // Second, visual retrieval: ad-image cases (concept, hook tie, format, anti-patterns) feed the visual brief and critique.
+        const imageRetrieval = await fetchRelevantCases(deps.knowledge, imageCaseContext(caseContext), cancellation.signal);
+        const seenCaseIds = new Set(retrieval.cases.map((c) => c.id));
+        const imageCases = imageRetrieval.cases.filter((c) => !seenCaseIds.has(c.id));
+        creativeCasesText = formatCasesForBrief(retrieval.cases) + formatImageCasesForBrief(imageCases);
         record.domainState.creativeGuidance = creativeCasesText;
-        rememberRetrievedCases(record.domainState, retrieval.cases);
+        rememberRetrievedCases(record.domainState, [...retrieval.cases, ...imageCases]);
         caseRetrieval = {
           ran: retrieval.ran,
           caseCount: retrieval.cases.length,
@@ -765,6 +771,7 @@ async function dispatchTools(
           guidance: typeof record.domainState.creativeGuidance === 'string' ? record.domainState.creativeGuidance : undefined,
           landingPageUrl: typeof decision.args.landingPageUrl === 'string' ? decision.args.landingPageUrl : undefined,
           pageFacts: await pageFactsFor(deps, request, record),
+          image: imageForCritique(decision.args, record.domainState),
           signal: cancellation.signal,
         });
         if (critique.verdict === 'revise') {
@@ -1305,6 +1312,22 @@ async function dispatchTools(
       throw err;
     }
   }
+}
+
+/** The chosen image as the critic can see it: URL, how it was chosen, and what it shows (library record, page alt text or generation prompt). */
+function imageForCritique(args: Record<string, unknown>, domainState: Record<string, unknown>): CritiqueImage | undefined {
+  const url = typeof args.imageUrl === 'string' ? args.imageUrl : undefined;
+  if (!url) return undefined;
+  const notes = domainState.mediaNotes && typeof domainState.mediaNotes === 'object' ? (domainState.mediaNotes as Record<string, { origin?: string; description?: string }>) : {};
+  const note = notes[url];
+  const decision = args.imageDecision && typeof args.imageDecision === 'object' ? (args.imageDecision as { choice?: string; reason?: string }) : undefined;
+  return {
+    url,
+    ...(decision?.choice ? { choice: decision.choice } : {}),
+    ...(decision?.reason ? { reason: decision.reason } : {}),
+    ...(note?.origin ? { origin: note.origin } : {}),
+    ...(note?.description ? { shows: note.description } : {}),
+  };
 }
 
 /** What the accepted research says about the page, for the critique pass to compare copy against (title, brand spelling, findings). */

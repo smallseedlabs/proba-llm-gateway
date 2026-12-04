@@ -204,7 +204,7 @@ export const VERB_CATALOG: readonly VerbDefinition[] = [
     verb: 'list_assets',
     name: 'creative.list_assets',
     description:
-      'Search Proba Asset Service for existing images and videos (with full merchandising title, description, tags, visualStyle, useCases, curationStatus, and performance). ALWAYS call this BEFORE creative.generate_media so existing approved or matching assets are reused rather than regenerating and spending credits.',
+      'Reuse-first image review. Returns the workspace library (past generated and saved assets with title, description, prompt, tags, aspect ratio, curation status) AND pageImages: the operator page\'s own validated images (og:image etc.) with size and the page\'s alt text. Judge each against your hook and the image cases: reuse one that shows the reader\'s pain or outcome and is good enough; generate only when none passes. Required before creative.generate_media.',
     parameters: {
       type: 'object',
       additionalProperties: false,
@@ -230,9 +230,21 @@ export const VERB_CATALOG: readonly VerbDefinition[] = [
     parameters: {
       type: 'object',
       additionalProperties: false,
-      required: ['kind', 'prompt', 'title', 'description'],
+      required: ['kind', 'prompt', 'title', 'description', 'justification', 'evidence'],
       properties: {
         kind: { type: 'string', enum: ['image', 'video'], description: 'Generate an image or a short ad video.' },
+        justification: {
+          type: 'string',
+          enum: ['no_usable_site_image', 'format_mismatch', 'existing_asset_rejected_quality', 'user_requested'],
+          description:
+            'Why nothing existing is used: no_usable_site_image (list_assets returned no images), format_mismatch, existing_asset_rejected_quality (you reviewed them and none fits the hook or is good enough), user_requested (only when the operator asked for a new image).',
+        },
+        evidence: {
+          type: 'string',
+          minLength: 20,
+          maxLength: 1000,
+          description: 'Name the library assets and page images you reviewed (assetId or url) and why each does not fit the hook.',
+        },
         prompt: {
           type: 'string',
           minLength: 3,
@@ -349,7 +361,18 @@ export const VERB_CATALOG: readonly VerbDefinition[] = [
           minLength: 1,
           maxLength: 2048,
           description:
-            'Optional validated image URL from an accepted img-* research source on the operator landing page. When omitted and an accepted img-* source exists, the first validated landing-page image is attached automatically.',
+            'The image you chose: a library asset or page image from creative.list_assets, or the URL creative.generate_media returned. Omit for no image (nothing is attached automatically).',
+        },
+        imageDecision: {
+          type: 'object',
+          additionalProperties: false,
+          required: ['choice', 'reason'],
+          description: 'Required with imageUrl: how the image was chosen, recorded on the run.',
+          properties: {
+            choice: { type: 'string', enum: ['reused_asset', 'page_image', 'generated'] },
+            assetId: { type: 'string', maxLength: 128 },
+            reason: { type: 'string', minLength: 10, maxLength: 600, description: 'Why this image fits the hook (and, if generated, why nothing existing did).' },
+          },
         },
         videoUrl: {
           type: 'string',

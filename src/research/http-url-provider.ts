@@ -14,6 +14,7 @@ import {
   imageSourceExcerpt,
   imageSourceId,
   isOwnSiteUrl,
+  isSameBrandSite,
 } from './page-assets.js';
 import { probeImage } from './image-probe.js';
 import { assertResolvedPublic, parsePublicHttpUrl, UnsafeUrlError } from './ssrf.js';
@@ -219,7 +220,8 @@ export class HttpUrlResearchProvider implements ResearchProviderPort {
           return false;
         }
       })();
-      if (!isOwnSiteUrl(candidate.url, landingPageUrl) && !isSocialMetaCdn) continue;
+      const isPageMeta = candidate.kind === 'og:image' || candidate.kind === 'twitter:image';
+      if (!isOwnSiteUrl(candidate.url, landingPageUrl) && !isSocialMetaCdn && !(isPageMeta && isSameBrandSite(candidate.url, landingPageUrl))) continue;
       const fetched = await this.fetchPublic(candidate.url, signal, 'image/*,*/*;q=0.1', this.imageMaxBytes);
       if (!fetched.ok) continue;
       const header = (fetched.contentType ?? '').split(';')[0]!.trim().toLowerCase();
@@ -234,7 +236,7 @@ export class HttpUrlResearchProvider implements ResearchProviderPort {
         fetchedAt: new Date().toISOString(),
         contentType: probe.contentType,
         sha256: createHash('sha256').update(fetched.buf).digest('hex'),
-        excerpt: imageSourceExcerpt(candidate.kind, probe.width, probe.height),
+        excerpt: imageSourceExcerpt(candidate.kind, probe.width, probe.height, candidate.alt),
       });
     }
     return sources;
