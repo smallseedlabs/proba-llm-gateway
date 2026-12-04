@@ -345,3 +345,6 @@ Other rules: a budget change needs a known current budget (unknown is not zero);
 are not reviewer changes; with no audited metrics in context a checkpoint must report `actual: null` and
 `status: unknown`; `stop` must carry a pause proposal. Invalid notes are refused non-fatally (`review_invalid`)
 so the model can correct itself. Normal runs never see these verbs.
+
+
+Run deadline: a run without `budget.deadlineMs` is aborted after 180000 ms (`DEFAULT_RUN_DEADLINE_MS`); the request may set up to 600000. The hub's `GATEWAY_TIMEOUT_MS` must be higher than the run deadline.
