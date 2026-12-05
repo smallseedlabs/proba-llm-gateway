@@ -630,8 +630,16 @@ export class DomainLimbExecutor implements LimbExecutor {
     if (call.verb.name === 'web.search') {
       const query = typeof call.args.query === 'string' ? call.args.query : '';
       const maxResults = typeof call.args.maxResults === 'number' ? call.args.maxResults : 5;
+      const pmEntries = isRecord(ctx.domainState.platformMinimums)
+        ? Object.values(ctx.domainState.platformMinimums).filter(isRecord)
+        : [];
+      const allMinimumsHandled =
+        pmEntries.length > 0 &&
+        pmEntries.every(
+          (e) => e.ok === true || e.code === 'not_exposed_by_platform_api' || e.code === 'provider_error'
+        );
       if (
-        isRecord(ctx.domainState.platformMinimums) &&
+        allMinimumsHandled &&
         (/\b(minimum|min)\b.*\b(budget|spend|daily)\b/i.test(query) ||
           /\b(budget|spend|daily)\b.*\b(minimum|min)\b/i.test(query))
       ) {

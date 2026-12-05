@@ -48,32 +48,49 @@ const MAX_CHAT_TOOL_RESULT_CHARS = 1800;
 
 const UNTRIMMED_CHAT_KEYS = new Set(['url', 'imageUrl', 'assetUrl', 'landingUrl']);
 
-function trimLongStringsForChat(value: unknown, depth = 0, key?: string): unknown {
+function trimLongStringsForChat(
+  value: unknown,
+  depth = 0,
+  key?: string,
+  maxStr = 260,
+  maxItems = 12
+): unknown {
   if (typeof value === 'string') {
     if (key && UNTRIMMED_CHAT_KEYS.has(key)) return value;
-    return value.length > 260 ? `${value.slice(0, 260)}...` : value;
+    return value.length > maxStr ? `${value.slice(0, maxStr)}...` : value;
   }
   if (depth >= 4 || value === null || typeof value !== 'object') return value;
   if (Array.isArray(value)) {
-    return value.slice(0, 12).map((item) => trimLongStringsForChat(item, depth + 1));
+    return value.slice(0, maxItems).map((item) => trimLongStringsForChat(item, depth + 1, undefined, maxStr, maxItems));
   }
   const out: Record<string, unknown> = {};
   for (const [k, v] of Object.entries(value as Record<string, unknown>)) {
-    out[k] = trimLongStringsForChat(v, depth + 1, k);
+    out[k] = trimLongStringsForChat(v, depth + 1, k, maxStr, maxItems);
   }
   return out;
 }
 
 /**
  * Compact oversized tool outputs BEFORE appending to `record.messages` so prompt size stays small
- * without mutating earlier messages (preserving DeepSeek prefix caching).
+ * without mutating earlier messages (preserving DeepSeek prefix caching) and always emitting valid JSON.
  */
 function compactToolResultForChat(result: unknown): string {
   const raw = JSON.stringify(result);
   if (raw.length <= MAX_CHAT_TOOL_RESULT_CHARS) return raw;
   const compacted = JSON.stringify(trimLongStringsForChat(result));
   if (compacted.length <= MAX_CHAT_TOOL_RESULT_CHARS) return compacted;
-  return `${compacted.slice(0, MAX_CHAT_TOOL_RESULT_CHARS - 32)}... (truncated for brevity)"}`;
+  const tighter = JSON.stringify(trimLongStringsForChat(result, 0, undefined, 100, 6));
+  if (tighter.length <= MAX_CHAT_TOOL_RESULT_CHARS) return tighter;
+  const tightest = JSON.stringify(trimLongStringsForChat(result, 0, undefined, 60, 3));
+  if (tightest.length <= MAX_CHAT_TOOL_RESULT_CHARS) return tightest;
+  const rec = result && typeof result === 'object' && !Array.isArray(result) ? (result as Record<string, unknown>) : {};
+  return JSON.stringify({
+    ok: rec.ok ?? true,
+    ...(typeof rec.code === 'string' ? { code: rec.code } : {}),
+    ...(typeof rec.message === 'string' ? { message: rec.message.slice(0, 300) } : {}),
+    truncated: true,
+    note: 'Oversized tool result compacted for chat context.',
+  });
 }
 import { hashedLlmTurn } from '../audit/fingerprint.js';
 import type { BrainOutput, ContextPacket, StepType } from '../protocol.js';
