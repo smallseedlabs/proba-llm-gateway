@@ -1,6 +1,7 @@
 import { compactMessagesForLlm, contextItemRefs } from './messages.js';
 import { DEFAULT_PLAN_RULES, type MinimumsContext } from '../limbs/plan-sections.js';
 import { hasSpendCaps, mergeSpendCaps, spendCapsBriefText } from '../limbs/plan-fit.js';
+import { sanitizeTargetingForPlatform } from '../limbs/policy.js';
 import { calculateRebalanceUpdates, type ApprovedLaunchContext, type CreatedCampaign, type RebalanceContext } from '../limbs/rebalance.js';
 import { randomUUID } from 'node:crypto';
 import {
@@ -176,7 +177,10 @@ export async function adsContractRefusal(
     if (!platform || !CONTRACT_PLATFORMS.has(platform)) {
       return { code: 'invalid_request', message: 'plan.platform (meta or reddit) is required when the plan proposes targeting, so the targeting can be checked against that platform' };
     }
-    const r = await deps.ads.validateCampaign({ ...base, platform, targeting: targeting as Record<string, unknown> });
+    const scopedTargeting =
+      sanitizeTargetingForPlatform(platform, targeting as Record<string, unknown>, false) ?? {};
+    if (Object.keys(scopedTargeting).length === 0) return null;
+    const r = await deps.ads.validateCampaign({ ...base, platform, targeting: scopedTargeting });
     return r.ok ? null : { code: r.code, message: r.message };
   }
   return null;

@@ -13,6 +13,40 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
+/**
+ * Strips platform-incompatible targeting fields so Meta and Reddit stay isolated
+ * when validating or executing a multi-platform plan.
+ */
+export function sanitizeTargetingForPlatform(
+  effectivePlatform: string,
+  t: Record<string, unknown> | undefined,
+  isApprovedBase: boolean
+): Record<string, unknown> | undefined {
+  if (!t) return undefined;
+  const copy: Record<string, unknown> = { ...t };
+  if (effectivePlatform === 'reddit') {
+    delete copy.ageMin;
+    delete copy.ageMax;
+    if (isApprovedBase) {
+      delete copy.interests;
+    } else if (Array.isArray(copy.interests)) {
+      // Keep only Reddit-style snake_case interest IDs (e.g. technology_v3); drop Meta free-text names.
+      const redditIds = copy.interests.filter((x): x is string => typeof x === 'string' && /^[a-z0-9_]+$/.test(x));
+      if (redditIds.length > 0) copy.interests = redditIds;
+      else delete copy.interests;
+    }
+  } else if (effectivePlatform === 'meta') {
+    for (const k of [
+      'communities', 'excludedCommunities', 'keywords', 'excludedKeywords',
+      'locations', 'platforms', 'expandTargeting', 'customAudienceIds',
+      'excludedCustomAudienceIds', 'excludedGeolocations',
+    ]) {
+      delete copy[k];
+    }
+  }
+  return Object.keys(copy).length > 0 ? copy : undefined;
+}
+
 function typeOk(expected: string | undefined, value: unknown): boolean {
   if (!expected) return true;
   if (expected === 'object') return isRecord(value);
@@ -154,39 +188,13 @@ export class CatalogPolicyEngine implements PolicyEngine {
       }
       const callPlatform = typeof rawArgs.platform === 'string' ? rawArgs.platform.trim().toLowerCase() : undefined;
       const effectivePlatform = callPlatform ?? 'reddit';
-      const sanitizeTargetingForPlatform = (
-        t: Record<string, unknown> | undefined,
-        isApprovedBase: boolean
-      ): Record<string, unknown> | undefined => {
-        if (!t) return undefined;
-        const copy: Record<string, unknown> = { ...t };
-        if (effectivePlatform === 'reddit') {
-          delete copy.ageMin;
-          delete copy.ageMax;
-          if (isApprovedBase) {
-            delete copy.interests;
-          } else if (Array.isArray(copy.interests)) {
-            // Keep only Reddit-style snake_case interest IDs (e.g. technology_v3); drop Meta free-text names.
-            const redditIds = copy.interests.filter((x): x is string => typeof x === 'string' && /^[a-z0-9_]+$/.test(x));
-            if (redditIds.length > 0) copy.interests = redditIds;
-            else delete copy.interests;
-          }
-        } else if (effectivePlatform === 'meta') {
-          for (const k of [
-            'communities', 'excludedCommunities', 'keywords', 'excludedKeywords',
-            'locations', 'platforms', 'expandTargeting', 'customAudienceIds',
-            'excludedCustomAudienceIds', 'excludedGeolocations',
-          ]) {
-            delete copy[k];
-          }
-        }
-        return Object.keys(copy).length > 0 ? copy : undefined;
-      };
       const platformBaseTargeting = sanitizeTargetingForPlatform(
+        effectivePlatform,
         ctx.userSuppliedInput?.targeting as Record<string, unknown> | undefined,
         true
       );
       const callTargeting = sanitizeTargetingForPlatform(
+        effectivePlatform,
         isRecord(rawArgs.targeting) ? rawArgs.targeting : undefined,
         false
       );
