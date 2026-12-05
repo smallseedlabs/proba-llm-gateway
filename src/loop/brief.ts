@@ -148,9 +148,12 @@ export function runBriefText(request: HubRunRequest | undefined, facts: RunBrief
       : '',
     CREATIVE_PROCESS,
     CREATIVE_CRAFT,
-    'You choose these yourself and put them on the creative.draft_post card (plan + targeting); the operator can override any of it.',
-    'Invariants: match ads.create_campaign currency to the goal/workspace caps currency in context. Ads creates every campaign PAUSED with a lifetime cap and an end date; ' +
-      'after a create succeeds say it was created paused and that nothing delivers or spends until it is activated; never call a paused campaign live. ' +
+    'You choose these yourself and put them on the creative.draft_post card (plan + targeting); the operator can override any of it. ' +
+      'Set platform-appropriate audience targeting grounded in the retrieved targeting case studies and landing page audience: ' +
+      'on Meta include 3-5 relevant interests plus ageMin/ageMax when appropriate (never leave Meta as bare country + language unless requested); ' +
+      'on Reddit include relevant communities (subreddits) and keywords (and never pass Meta free-text interests to Reddit).',
+    'Invariants: match ads.create_campaign currency to the goal/workspace caps currency in context. Ads creates every campaign PAUSED with a lifetime cap and an end date, and Hub automatically activates verified deliverable campaigns (`deliverableAd: true`) unless activation is blocked or paused by policy. ' +
+      'Report the actual returned status (`providerStatus` / activation state) accurately—never claim a paused campaign is live. ' +
       'The operator only provided the goal and the lifetime TOTAL. You decide platforms, durationDays, how many campaigns/cells, per-cell budgets, targeting, copy and creatives; do not invent numbers or ask the operator for those. ' +
       'Schema/caps: lifetimeBudget = dailyBudget x durationDays; sum(cell lifetimes) <= total. When only a lifetime total is set, there is no separate daily cap—compress durationDays (e.g. 2 days @ £5/day = £10) so dailyBudget clears the platform minimum. ' +
       'Record platform minimums learned from ads.platform_minimums (with fx.rate when account currency differs) or web.search + web.read in plan.minimums. When a connected platform\'s minimum is unknown (ads.platform_minimums returned not_exposed_by_platform_api or provider_error, no cached knowledge, and research couldn\'t verify one), use source: provisional_try_on_launch to keep that platform in the plan—the minimum is verified at launch, ad-domain retry handles refusals, and run-loop auto-rebalance reallocates to platforms that succeed. Reserve source: unavailable for platforms that truly cannot run (not connected, no ad account). ' +
