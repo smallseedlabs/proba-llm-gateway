@@ -153,20 +153,46 @@ export class CatalogPolicyEngine implements PolicyEngine {
         return { allowed: false, code: 'user_input', reason: 'creative.mediaUrl must be a public https URL supplied by the operator' };
       }
       const callPlatform = typeof rawArgs.platform === 'string' ? rawArgs.platform.trim().toLowerCase() : undefined;
-      const baseTargeting = ctx.userSuppliedInput?.targeting;
-      const platformBaseTargeting = (() => {
-        if (!baseTargeting) return undefined;
-        if (callPlatform === 'reddit' && 'interests' in baseTargeting) {
-          const rest = { ...baseTargeting };
-          delete (rest as Record<string, unknown>).interests;
-          return rest;
+      const effectivePlatform = callPlatform ?? 'reddit';
+      const sanitizeTargetingForPlatform = (
+        t: Record<string, unknown> | undefined,
+        isApprovedBase: boolean
+      ): Record<string, unknown> | undefined => {
+        if (!t) return undefined;
+        const copy: Record<string, unknown> = { ...t };
+        if (effectivePlatform === 'reddit') {
+          delete copy.ageMin;
+          delete copy.ageMax;
+          if (isApprovedBase) {
+            delete copy.interests;
+          } else if (Array.isArray(copy.interests)) {
+            // Keep only Reddit-style snake_case interest IDs (e.g. technology_v3); drop Meta free-text names.
+            const redditIds = copy.interests.filter((x): x is string => typeof x === 'string' && /^[a-z0-9_]+$/.test(x));
+            if (redditIds.length > 0) copy.interests = redditIds;
+            else delete copy.interests;
+          }
+        } else if (effectivePlatform === 'meta') {
+          for (const k of [
+            'communities', 'excludedCommunities', 'keywords', 'excludedKeywords',
+            'locations', 'platforms', 'expandTargeting', 'customAudienceIds',
+            'excludedCustomAudienceIds', 'excludedGeolocations',
+          ]) {
+            delete copy[k];
+          }
         }
-        return baseTargeting;
-      })();
-      const callTargeting = isRecord(rawArgs.targeting) ? rawArgs.targeting : undefined;
+        return Object.keys(copy).length > 0 ? copy : undefined;
+      };
+      const platformBaseTargeting = sanitizeTargetingForPlatform(
+        ctx.userSuppliedInput?.targeting as Record<string, unknown> | undefined,
+        true
+      );
+      const callTargeting = sanitizeTargetingForPlatform(
+        isRecord(rawArgs.targeting) ? rawArgs.targeting : undefined,
+        false
+      );
       // The operator-approved targeting is authoritative: a call may add fields but never replaces or
       // removes an approved one (so approved targeting cannot be narrowed between plan and launch).
-      // Meta's free-text `interests` are omitted on Reddit, where only platform-valid targeting applies.
+      // Platform-incompatible fields are stripped per target platform so Meta and Reddit stay isolated.
       const mergedTargeting =
         platformBaseTargeting || callTargeting
           ? { ...(callTargeting ?? {}), ...(platformBaseTargeting ?? {}) }

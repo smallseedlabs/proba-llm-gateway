@@ -72,11 +72,21 @@ export const DEFAULT_PLAN_RULES: PlanRules = Object.freeze({ maxCommunities: PLA
 
 export interface CheckedTargeting {
   communities?: string[];
+  excludedCommunities?: string[];
   geolocations?: string[];
+  excludedGeolocations?: string[];
   interests?: string[];
   keywords?: string[];
+  excludedKeywords?: string[];
+  locations?: string[];
   platforms?: string[];
   languages?: string[];
+  gender?: 'FEMALE' | 'MALE';
+  ageMin?: number;
+  ageMax?: number;
+  expandTargeting?: boolean;
+  customAudienceIds?: string[];
+  excludedCustomAudienceIds?: string[];
 }
 
 export const SUPPORTED_PLAN_PLATFORMS = ['reddit', 'meta'] as const;
@@ -132,16 +142,27 @@ const SUBREDDIT = /^[A-Za-z0-9][A-Za-z0-9_]{1,20}$/;
 export function checkTargeting(raw: unknown, rules: PlanRules = DEFAULT_PLAN_RULES): { ok: true; targeting?: CheckedTargeting } | { ok: false; reason: string } {
   if (raw === undefined) return { ok: true };
   if (!isRecord(raw)) return { ok: false, reason: 'targeting must be an object' };
-  const allowed = new Set(['communities', 'geolocations', 'interests', 'keywords', 'platforms', 'languages']);
+  const allowed = new Set([
+    'communities', 'excludedCommunities', 'geolocations', 'excludedGeolocations',
+    'interests', 'keywords', 'excludedKeywords', 'locations', 'platforms', 'languages',
+    'gender', 'ageMin', 'ageMax', 'expandTargeting', 'customAudienceIds', 'excludedCustomAudienceIds',
+  ]);
   for (const k of Object.keys(raw)) if (!allowed.has(k)) return { ok: false, reason: `targeting.${k} is not supported` };
-  const fields: Array<[keyof CheckedTargeting, number, (s: string) => string | undefined]> = [
+  const fields: Array<['communities' | 'excludedCommunities' | 'geolocations' | 'excludedGeolocations' | 'interests' | 'keywords' | 'excludedKeywords' | 'locations' | 'platforms' | 'languages' | 'customAudienceIds' | 'excludedCustomAudienceIds', number, (s: string) => string | undefined]> = [
     ['communities', Math.min(rules.maxCommunities, PLAN_LOCKS.maxCommunities), (s) => {
       const name = s.replace(/^\/?r\//i, '');
       return /^t5_/i.test(name) || !SUBREDDIT.test(name) ? undefined : name;
     }],
+    ['excludedCommunities', Math.min(rules.maxCommunities, PLAN_LOCKS.maxCommunities), (s) => {
+      const name = s.replace(/^\/?r\//i, '');
+      return /^t5_/i.test(name) || !SUBREDDIT.test(name) ? undefined : name;
+    }],
     ['geolocations', PLAN_LOCKS.maxGeolocations, (s) => (/^[A-Za-z0-9_-]{2,64}$/.test(s) ? s.toUpperCase() : undefined)],
+    ['excludedGeolocations', PLAN_LOCKS.maxGeolocations, (s) => (/^[A-Za-z0-9_-]{2,64}$/.test(s) ? s.toUpperCase() : undefined)],
     ['interests', PLAN_LOCKS.maxInterests, (s) => (s.length >= 1 && s.length <= 128 ? s : undefined)],
     ['keywords', PLAN_LOCKS.maxKeywords, (s) => (s.length >= 1 && s.length <= 128 ? s : undefined)],
+    ['excludedKeywords', PLAN_LOCKS.maxKeywords, (s) => (s.length >= 1 && s.length <= 128 ? s : undefined)],
+    ['locations', 2, (s) => (['FEED', 'COMMENTS_PAGE'].includes(s.toUpperCase()) ? s.toUpperCase() : undefined)],
     ['platforms', 8, (s) => {
       const upper = s.toUpperCase();
       if ((REDDIT_PLATFORMS as readonly string[]).includes(upper)) return upper;
@@ -149,12 +170,35 @@ export function checkTargeting(raw: unknown, rules: PlanRules = DEFAULT_PLAN_RUL
       return undefined;
     }],
     ['languages', REDDIT_LANGUAGES.length, (s) => ((REDDIT_LANGUAGES as readonly string[]).includes(s.toUpperCase()) ? s.toUpperCase() : undefined)],
+    ['customAudienceIds', 100, (s) => (s.length >= 1 && s.length <= 128 ? s : undefined)],
+    ['excludedCustomAudienceIds', 100, (s) => (s.length >= 1 && s.length <= 128 ? s : undefined)],
   ];
   const out: CheckedTargeting = {};
   for (const [key, max, item] of fields) {
     const r = stringList(raw[key], max, item, `targeting.${key}`);
     if (typeof r === 'string') return { ok: false, reason: r };
     if (r) out[key] = r;
+  }
+  if (raw.gender !== undefined) {
+    const g = typeof raw.gender === 'string' ? raw.gender.trim().toUpperCase() : '';
+    if (g !== 'FEMALE' && g !== 'MALE') return { ok: false, reason: 'targeting.gender must be FEMALE or MALE' };
+    out.gender = g;
+  }
+  for (const ageKey of ['ageMin', 'ageMax'] as const) {
+    if (raw[ageKey] !== undefined) {
+      const v = raw[ageKey];
+      if (typeof v !== 'number' || !Number.isInteger(v) || v < 18 || v > 65) {
+        return { ok: false, reason: `targeting.${ageKey} must be an integer between 18 and 65` };
+      }
+      out[ageKey] = v;
+    }
+  }
+  if (out.ageMin !== undefined && out.ageMax !== undefined && out.ageMin > out.ageMax) {
+    return { ok: false, reason: 'targeting.ageMin must be <= targeting.ageMax' };
+  }
+  if (raw.expandTargeting !== undefined) {
+    if (typeof raw.expandTargeting !== 'boolean') return { ok: false, reason: 'targeting.expandTargeting must be a boolean' };
+    out.expandTargeting = raw.expandTargeting;
   }
   return { ok: true, targeting: Object.keys(out).length > 0 ? out : undefined };
 }

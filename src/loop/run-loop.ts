@@ -328,35 +328,42 @@ export async function runBoundedLoop(
           platform: connected.length === 1 ? connected[0] : undefined,
           goalMetric: request.stepType === 'plan_goal' ? 'traffic' : undefined,
         };
-        
-        const retrieval = await fetchRelevantCases(deps.knowledge, caseContext, cancellation.signal);
-        // Second, visual retrieval: ad-image cases (concept, hook tie, format, anti-patterns) feed the visual brief and critique.
-        const imageRetrieval = await fetchRelevantCases(deps.knowledge, imageCaseContext(caseContext), cancellation.signal);
-        const seenCaseIds = new Set(retrieval.cases.map((c) => c.id));
-        const imageCases = imageRetrieval.cases.filter((c) => !seenCaseIds.has(c.id));
-        creativeCasesText = formatCasesForBrief(retrieval.cases) + formatImageCasesForBrief(imageCases);
-        record.domainState.creativeGuidance = creativeCasesText;
-        rememberRetrievedCases(record.domainState, [...retrieval.cases, ...imageCases]);
-        caseRetrieval = {
-          ran: retrieval.ran,
-          caseCount: retrieval.cases.length,
-          ...(retrieval.error ? { error: retrieval.error } : {}),
-        };
-        if (retrieval.error) {
-          record.events.push(
-            gatewayAuditEvent(request, {
-              action: 'tool.failed',
-              outcome: 'failure',
-              occurredAt: deps.clock.isoNow(),
-              errorCode: 'memory_case_retrieval_failed',
-              errorMessage: retrieval.error,
-              details: { component: 'creative-cases', caseCount: 0 },
-            })
-          );
+        const caseCacheKey = JSON.stringify(caseContext);
+        if (record.domainState.creativeCasesKey === caseCacheKey && typeof record.domainState.creativeGuidance === 'string') {
+          creativeCasesText = record.domainState.creativeGuidance;
+          caseRetrieval = record.domainState.caseRetrieval as RunBriefFacts['caseRetrieval'];
+        } else {
+          const retrieval = await fetchRelevantCases(deps.knowledge, caseContext, cancellation.signal);
+          // Second, visual retrieval: ad-image cases (concept, hook tie, format, anti-patterns) feed the visual brief and critique.
+          const imageRetrieval = await fetchRelevantCases(deps.knowledge, imageCaseContext(caseContext), cancellation.signal);
+          const seenCaseIds = new Set(retrieval.cases.map((c) => c.id));
+          const imageCases = imageRetrieval.cases.filter((c) => !seenCaseIds.has(c.id));
+          creativeCasesText = formatCasesForBrief(retrieval.cases) + formatImageCasesForBrief(imageCases);
+          record.domainState.creativeCasesKey = caseCacheKey;
+          record.domainState.creativeGuidance = creativeCasesText;
+          rememberRetrievedCases(record.domainState, [...retrieval.cases, ...imageCases]);
+          caseRetrieval = {
+            ran: retrieval.ran,
+            caseCount: retrieval.cases.length,
+            ...(retrieval.error ? { error: retrieval.error } : {}),
+          };
+          record.domainState.caseRetrieval = caseRetrieval;
+          if (retrieval.error) {
+            record.events.push(
+              gatewayAuditEvent(request, {
+                action: 'tool.failed',
+                outcome: 'failure',
+                occurredAt: deps.clock.isoNow(),
+                errorCode: 'memory_case_retrieval_failed',
+                errorMessage: retrieval.error,
+                details: { component: 'creative-cases', caseCount: 0 },
+              })
+            );
+          }
         }
         // Only flag a learning need when memory truly returned an empty hit list.
         // Parse/transport failures set retrieval.error and must not look like "no matching cases".
-        if (retrieval.cases.length === 0 && !retrieval.error && deps.learningNeeds) {
+        if (caseRetrieval && caseRetrieval.caseCount === 0 && !caseRetrieval.error && deps.learningNeeds) {
           const topic = [
             'No matching creative cases',
             caseContext.platform ? `for ${caseContext.platform}` : '',

@@ -81,7 +81,8 @@ function compactCase(c: CreativeCaseEntry): string {
   if (c.weakExample) {
     lines.push(`Weak: "${c.weakExample.slice(0, 150)}${c.weakExample.length > 150 ? '...' : ''}"`);
   }
-  lines.push(`Strong: "${c.strongExample.slice(0, 150)}${c.strongExample.length > 150 ? '...' : ''}"`);
+  const strongLimit = c.strongExample.includes('Targeting:') ? 620 : 150;
+  lines.push(`Strong: "${c.strongExample.slice(0, strongLimit)}${c.strongExample.length > strongLimit ? '...' : ''}"`);
   lines.push(`Why: ${c.whyItWorks}`);
   if (c.principles.length > 0) {
     lines.push(`Principles: ${c.principles.slice(0, 3).join(', ')}`);

@@ -610,8 +610,15 @@ export class DomainLimbExecutor implements LimbExecutor {
           extractKnowledgeFromPlatformMinimums(out, platform, ctx.workspaceId),
           ctx.signal
         );
+        return { ok: true, data: out };
       }
-      return { ok: true, data: out };
+      const cachedKnowledge = isRecord(ctx.domainState.cachedPlatformKnowledge)
+        ? (ctx.domainState.cachedPlatformKnowledge as Record<string, unknown>)[platform]
+        : undefined;
+      return {
+        ok: true,
+        data: cachedKnowledge !== undefined ? { ...out, cachedMinimum: cachedKnowledge } : out,
+      };
     }
     if (call.verb.name === 'web.search') {
       const query = typeof call.args.query === 'string' ? call.args.query : '';
