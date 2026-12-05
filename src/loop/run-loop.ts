@@ -46,8 +46,11 @@ import { canonicalArgsHash } from '../audit/canonical.js';
 
 const MAX_CHAT_TOOL_RESULT_CHARS = 1800;
 
-function trimLongStringsForChat(value: unknown, depth = 0): unknown {
+const UNTRIMMED_CHAT_KEYS = new Set(['url', 'imageUrl', 'assetUrl', 'landingUrl']);
+
+function trimLongStringsForChat(value: unknown, depth = 0, key?: string): unknown {
   if (typeof value === 'string') {
+    if (key && UNTRIMMED_CHAT_KEYS.has(key)) return value;
     return value.length > 260 ? `${value.slice(0, 260)}...` : value;
   }
   if (depth >= 4 || value === null || typeof value !== 'object') return value;
@@ -56,7 +59,7 @@ function trimLongStringsForChat(value: unknown, depth = 0): unknown {
   }
   const out: Record<string, unknown> = {};
   for (const [k, v] of Object.entries(value as Record<string, unknown>)) {
-    out[k] = trimLongStringsForChat(v, depth + 1);
+    out[k] = trimLongStringsForChat(v, depth + 1, k);
   }
   return out;
 }
