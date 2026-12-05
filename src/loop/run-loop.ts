@@ -43,6 +43,35 @@ import {
 } from '../preflight/engine.js';
 import type { CapabilityNeed } from '../types/preflight.js';
 import { canonicalArgsHash } from '../audit/canonical.js';
+
+const MAX_CHAT_TOOL_RESULT_CHARS = 1800;
+
+function trimLongStringsForChat(value: unknown, depth = 0): unknown {
+  if (typeof value === 'string') {
+    return value.length > 260 ? `${value.slice(0, 260)}...` : value;
+  }
+  if (depth >= 4 || value === null || typeof value !== 'object') return value;
+  if (Array.isArray(value)) {
+    return value.slice(0, 12).map((item) => trimLongStringsForChat(item, depth + 1));
+  }
+  const out: Record<string, unknown> = {};
+  for (const [k, v] of Object.entries(value as Record<string, unknown>)) {
+    out[k] = trimLongStringsForChat(v, depth + 1);
+  }
+  return out;
+}
+
+/**
+ * Compact oversized tool outputs BEFORE appending to `record.messages` so prompt size stays small
+ * without mutating earlier messages (preserving DeepSeek prefix caching).
+ */
+function compactToolResultForChat(result: unknown): string {
+  const raw = JSON.stringify(result);
+  if (raw.length <= MAX_CHAT_TOOL_RESULT_CHARS) return raw;
+  const compacted = JSON.stringify(trimLongStringsForChat(result));
+  if (compacted.length <= MAX_CHAT_TOOL_RESULT_CHARS) return compacted;
+  return `${compacted.slice(0, MAX_CHAT_TOOL_RESULT_CHARS - 32)}... (truncated for brevity)"}`;
+}
 import { hashedLlmTurn } from '../audit/fingerprint.js';
 import type { BrainOutput, ContextPacket, StepType } from '../protocol.js';
 import { hasCompactAutonomousState, isAutonomousStepType } from '../preflight/intent.js';
@@ -1073,7 +1102,7 @@ async function dispatchTools(
       toolTurn.result = result;
       usage.recordToolCall();
       record.usage = usage.snapshot();
-      record.messages.push({ role: 'tool', content: JSON.stringify(result), toolCallId: call.id });
+      record.messages.push({ role: 'tool', content: compactToolResultForChat(result), toolCallId: call.id });
       if (decision.verb.limb === 'ads' && record.lastPreflight) {
         record.lastPreflight = {
           ...record.lastPreflight,

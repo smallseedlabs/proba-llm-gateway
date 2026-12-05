@@ -682,6 +682,22 @@ export class DomainLimbExecutor implements LimbExecutor {
       }
     }
     if (call.verb.name === 'creative.list_assets') {
+      const listKey = [
+        typeof call.args.kind === 'string' ? call.args.kind : '',
+        typeof call.args.query === 'string' ? call.args.query : '',
+        typeof call.args.tag === 'string' ? call.args.tag : '',
+        typeof call.args.useCase === 'string' ? call.args.useCase : '',
+      ].join('|');
+      const seenLists = (ctx.domainState.listedAssetKeys as string[] | undefined) ?? [];
+      if (ctx.domainState.assetsReviewed === true && seenLists.includes(listKey)) {
+        return {
+          ok: true,
+          data: {
+            alreadyListed: true,
+            note: 'Assets for this query were already listed earlier in this run; reuse assetId/url from that result.',
+          },
+        };
+      }
       const listed = await listHubAssets({
         workspaceId: ctx.workspaceId,
         userId: ctx.userId,
@@ -689,7 +705,7 @@ export class DomainLimbExecutor implements LimbExecutor {
         ...(typeof call.args.query === 'string' ? { query: call.args.query } : {}),
         ...(typeof call.args.tag === 'string' ? { tag: call.args.tag } : {}),
         ...(typeof call.args.useCase === 'string' ? { useCase: call.args.useCase } : {}),
-        ...(typeof call.args.limit === 'number' ? { limit: call.args.limit } : {}),
+        ...(typeof call.args.limit === 'number' ? { limit: Math.min(call.args.limit, 8) } : { limit: 8 }),
       });
       if (!listed.ok) {
         return { ok: false, code: listed.code, message: listed.message };
@@ -698,25 +714,21 @@ export class DomainLimbExecutor implements LimbExecutor {
       // and judges relevance itself. Code only records what was offered so the decision can be checked and critiqued.
       const pageImages = await this.acceptedPageImages(ctx);
       const notes = mediaNotesOf(ctx);
-      const assets = listed.assets.map((a) => {
+      const assets = listed.assets.slice(0, 8).map((a) => {
         notes[a.url] = { origin: 'library', assetId: a.id, description: [a.title, a.description, a.prompt].filter(Boolean).join(' | ').slice(0, 600) };
+        const summary = [a.description, a.prompt].filter(Boolean).join(' ').replace(/\s+/g, ' ').trim().slice(0, 140);
         return {
           assetId: a.id,
           url: a.url,
           kind: a.kind,
           aspectRatio: a.aspectRatio,
-          provider: a.provider,
           title: a.title,
-          description: a.description,
-          prompt: a.prompt,
-          tags: a.tags,
-          curationStatus: a.curationStatus,
-          timesUsed: a.timesUsed,
-          createdAt: a.createdAt,
+          ...(summary ? { summary } : {}),
         };
       });
       for (const img of pageImages) notes[img.url] = { origin: 'page', description: img.alt ?? `page ${img.kind}` };
       ctx.domainState.assetsReviewed = true;
+      ctx.domainState.listedAssetKeys = [...seenLists, listKey];
       return { ok: true, data: { assets, count: assets.length, pageImages } };
     }
     if (call.verb.name === 'creative.generate_media') {
