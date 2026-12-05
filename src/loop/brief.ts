@@ -149,9 +149,10 @@ export function runBriefText(request: HubRunRequest | undefined, facts: RunBrief
     CREATIVE_PROCESS,
     CREATIVE_CRAFT,
     'You choose these yourself and put them on the creative.draft_post card (plan + targeting); the operator can override any of it. ' +
-      'Set platform-appropriate audience targeting grounded in the retrieved targeting case studies and landing page audience: ' +
-      'on Meta include 3-5 relevant interests plus ageMin/ageMax when appropriate (never leave Meta as bare country + language unless requested); ' +
-      'on Reddit include relevant communities (subreddits) and keywords (and never pass Meta free-text interests to Reddit).',
+      'Set pointed, product-specific audience targeting grounded in the retrieved targeting case studies and landing page audience so spend is never wasted on generic traffic: ' +
+      'on Meta include 3-5 specific interests plus ageMin/ageMax, geolocations, languages (and gender only when product-specific) — never leave Meta as bare country + language unless requested; ' +
+      'on Reddit include relevant communities (subreddits) and keywords, plus waste-cutting exclusions (excludedCommunities, excludedKeywords) when consumer/off-topic terms would waste niche/B2B spend, placements (locations: FEED/COMMENTS_PAGE), device filter (platforms) when product-fit, and expandTargeting: false (and never pass Meta free-text interests to Reddit). ' +
+      'Use schedule.windows dayparting on ads.create_campaign when the product is clearly B2B/business-hours only.',
     'Invariants: match ads.create_campaign currency to the goal/workspace caps currency in context. Ads creates every campaign PAUSED with a lifetime cap and an end date, and Hub automatically activates verified deliverable campaigns (`deliverableAd: true`) unless activation is blocked or paused by policy. ' +
       'Report the actual returned status (`providerStatus` / activation state) accurately—never claim a paused campaign is live. ' +
       'The operator only provided the goal and the lifetime TOTAL. You decide platforms, durationDays, how many campaigns/cells, per-cell budgets, targeting, copy and creatives; do not invent numbers or ask the operator for those. ' +

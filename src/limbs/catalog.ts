@@ -467,8 +467,23 @@ export const VERB_CATALOG: readonly VerbDefinition[] = [
           properties: {
             startTime: { type: 'string', minLength: 1, maxLength: 64 },
             endTime: { type: 'string', minLength: 1, maxLength: 64 },
+            windows: {
+              type: 'array',
+              maxItems: 14,
+              items: {
+                type: 'object',
+                additionalProperties: false,
+                required: ['startDay', 'endDay', 'startHour', 'endHour'],
+                properties: {
+                  startDay: { type: 'integer', minimum: 0, maximum: 6 },
+                  endDay: { type: 'integer', minimum: 0, maximum: 6 },
+                  startHour: { type: 'integer', minimum: 0, maximum: 23 },
+                  endHour: { type: 'integer', minimum: 0, maximum: 23 },
+                },
+              },
+            },
           },
-          description: 'Optional campaign schedule (ISO-8601 startTime / endTime).',
+          description: 'Optional campaign schedule (ISO-8601 startTime / endTime, plus optional dayparting windows for B2B/time-sensitive offers).',
         },
       },
     },
