@@ -19,8 +19,10 @@ export const ADS_TARGETING_FIELDS: Readonly<Record<'meta' | 'reddit', readonly s
 export const ADS_TARGETING_DESCRIPTION =
   `Audience targeting Ads applies exactly or refuses before the operator is asked (nothing is dropped). ` +
   `meta fields: ${ADS_TARGETING_FIELDS.meta.join(', ')}. reddit fields: ${ADS_TARGETING_FIELDS.reddit.join(', ')}. ` +
-  `geolocations: ISO-2 country codes (GB, US). languages: uppercase codes (${ADS_LANGUAGES.join(', ')}). ` +
+  `geolocations/excludedGeolocations: ISO-2 country codes (GB, US). languages: uppercase codes (${ADS_LANGUAGES.join(', ')}). ` +
   `ageMin/ageMax: whole years 18-65 (meta only). interests: Meta interest names, or Reddit interest ids (e.g. technology_v3). ` +
+  `locations (reddit placement): FEED, COMMENTS_PAGE. ` +
+  `Use excludedCommunities/excludedKeywords/excludedGeolocations to prevent wasted spend on off-target audiences. ` +
   `No other keys: put reasoning (e.g. a cell hypothesis) in plan.reasons, not in targeting.`;
 
 const strings = (maxItems: number) => ({ type: 'array', maxItems, items: { type: 'string', minLength: 1, maxLength: 128 } });

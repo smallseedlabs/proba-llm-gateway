@@ -617,12 +617,39 @@ export class DomainLimbExecutor implements LimbExecutor {
         : undefined;
       return {
         ok: true,
-        data: cachedKnowledge !== undefined ? { ...out, cachedMinimum: cachedKnowledge } : out,
+        data:
+          cachedKnowledge !== undefined
+            ? { ...out, cachedMinimum: cachedKnowledge }
+            : {
+                ...out,
+                nextStep:
+                  'Use source: provisional_try_on_launch in plan.minimums for this platform and proceed without web.search/web.read.',
+              },
       };
     }
     if (call.verb.name === 'web.search') {
       const query = typeof call.args.query === 'string' ? call.args.query : '';
       const maxResults = typeof call.args.maxResults === 'number' ? call.args.maxResults : 5;
+      const pmEntries = isRecord(ctx.domainState.platformMinimums)
+        ? Object.values(ctx.domainState.platformMinimums).filter(isRecord)
+        : [];
+      const allMinimumsHandled =
+        pmEntries.length > 0 &&
+        pmEntries.every(
+          (e) => e.ok === true || e.code === 'not_exposed_by_platform_api' || e.code === 'provider_error'
+        );
+      if (
+        allMinimumsHandled &&
+        (/\b(minimum|min)\b.*\b(budget|spend|daily)\b/i.test(query) ||
+          /\b(budget|spend|daily)\b.*\b(minimum|min)\b/i.test(query))
+      ) {
+        return {
+          ok: false,
+          code: 'minimum_lookup_unnecessary',
+          message:
+            'Do not use web.search for ad platform minimums. Use cachedMinimum if provided, otherwise set source: provisional_try_on_launch in plan.minimums and proceed.',
+        };
+      }
       ctx.domainState.webSearched = true;
       const searchKey = `${query.trim().toLowerCase()}|${maxResults}`;
       const seenSearches = (isRecord(ctx.domainState.webSearchCache) ? ctx.domainState.webSearchCache : {}) as Record<string, boolean>;
@@ -682,6 +709,15 @@ export class DomainLimbExecutor implements LimbExecutor {
       }
     }
     if (call.verb.name === 'creative.list_assets') {
+      const listCallCount = typeof ctx.domainState.listAssetsCallCount === 'number' ? ctx.domainState.listAssetsCallCount : 0;
+      if (listCallCount >= 2) {
+        return {
+          ok: false,
+          code: 'asset_lookup_budget_reached',
+          message:
+            'Per-run creative.list_assets limit (2) reached. Pick from the assets or pageImages already returned above, or call creative.generate_media if a new asset is needed.',
+        };
+      }
       const listKey = [
         typeof call.args.kind === 'string' ? call.args.kind : '',
         typeof call.args.query === 'string' ? call.args.query : '',
@@ -728,6 +764,7 @@ export class DomainLimbExecutor implements LimbExecutor {
       });
       for (const img of pageImages) notes[img.url] = { origin: 'page', description: img.alt ?? `page ${img.kind}` };
       ctx.domainState.assetsReviewed = true;
+      ctx.domainState.listAssetsCallCount = listCallCount + 1;
       ctx.domainState.listedAssetKeys = [...seenLists, listKey];
       return { ok: true, data: { assets, count: assets.length, pageImages } };
     }

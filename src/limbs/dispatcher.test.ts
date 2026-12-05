@@ -862,4 +862,51 @@ describe('creative tools invariants', () => {
     expect(res.ok).toBe(true);
     expect(adsExecute).toHaveBeenCalledTimes(1);
   });
+
+  it('blocks redundant web.search minimum-budget queries after ads.platform_minimums and caps creative.list_assets at 2 per run', async () => {
+    const executor = new DomainLimbExecutor({ execute: vi.fn() } as never, await acceptedResearchRuntime());
+    const searchVerb = verbByName('web.search')!;
+    const searchRes = await executor.execute(
+      {
+        callId: 'ws-min',
+        verb: searchVerb,
+        args: { query: 'Reddit Ads minimum daily budget requirement', maxResults: 5 },
+        idempotencyKey: 'k-ws-min',
+      },
+      {
+        workspaceId: 'seedbed',
+        userId: TEST_USER_ID,
+        goalId: TEST_GOAL_ID,
+        threadId: TEST_THREAD_ID,
+        traceId: 'trace-ws-min',
+        signal: new AbortController().signal,
+        approval: { status: 'granted', resume: { askId: 'a-ws-min', choice: 'approve' } },
+        domainState: { platformMinimums: { reddit: { ok: false, code: 'not_exposed_by_platform_api' } } },
+      }
+    );
+    expect(searchRes.ok).toBe(false);
+    if (!searchRes.ok) expect(searchRes.code).toBe('minimum_lookup_unnecessary');
+
+    const listVerb = verbByName('creative.list_assets')!;
+    const listRes = await executor.execute(
+      {
+        callId: 'la-cap',
+        verb: listVerb,
+        args: { tag: 'desk' },
+        idempotencyKey: 'k-la-cap',
+      },
+      {
+        workspaceId: 'seedbed',
+        userId: TEST_USER_ID,
+        goalId: TEST_GOAL_ID,
+        threadId: TEST_THREAD_ID,
+        traceId: 'trace-la-cap',
+        signal: new AbortController().signal,
+        approval: { status: 'granted', resume: { askId: 'a-ws-min', choice: 'approve' } },
+        domainState: { listAssetsCallCount: 2, assetsReviewed: true },
+      }
+    );
+    expect(listRes.ok).toBe(false);
+    if (!listRes.ok) expect(listRes.code).toBe('asset_lookup_budget_reached');
+  });
 });

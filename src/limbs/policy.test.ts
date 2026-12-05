@@ -203,8 +203,11 @@ describe('limb policy and domain executor', () => {
       policy.evaluate('ads.create_campaign', { ...createArgs, platform }, { ...ctx, userSuppliedInput: { ...ctx.userSuppliedInput, creative } } as never);
     const reddit = on('reddit');
     expect(reddit).toMatchObject({ allowed: true, args: { ctaType: 'SIGN_UP', creative: { headline: 'Reddit headline', body: 'Reddit body' } } });
+    if (reddit.allowed) expect(reddit.args.creative).not.toHaveProperty('ctaType');
     expect(JSON.stringify(reddit)).not.toContain('variants');
-    expect(on('meta')).toMatchObject({ allowed: true, args: { creative: { headline: 'Meta headline', body: 'Meta body' } } });
+    const meta = on('meta');
+    expect(meta).toMatchObject({ allowed: true, args: { creative: { headline: 'Meta headline', body: 'Meta body' } } });
+    if (meta.allowed) expect(meta.args.creative).not.toHaveProperty('ctaType');
   });
 
   it('normalizes string or null maxResults on web.search without rejecting schema', () => {
