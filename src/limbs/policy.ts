@@ -208,6 +208,7 @@ export class CatalogPolicyEngine implements PolicyEngine {
         : mainCreative;
       const ctaCandidate = typeof forPlatform.ctaType === 'string' ? forPlatform.ctaType : 'callToAction' in forPlatform ? forPlatform.callToAction : undefined;
       const approvedCta = typeof ctaCandidate === 'string' && APPROVED_CTA_TYPES.has(ctaCandidate) ? ctaCandidate : undefined;
+      const { ctaType: _strippedCta, ...creativePayload } = forPlatform as typeof forPlatform & { ctaType?: unknown };
       return {
         allowed: true,
         verb,
@@ -215,7 +216,7 @@ export class CatalogPolicyEngine implements PolicyEngine {
           ...rawArgs,
           landingPageUrl: userUrl,
           ...(approvedCta ? { ctaType: approvedCta } : {}),
-          creative: imageUrl ? { ...forPlatform, mediaUrl: imageUrl } : { ...forPlatform },
+          creative: imageUrl ? { ...creativePayload, mediaUrl: imageUrl } : { ...creativePayload },
           ...(mergedTargeting ? { targeting: mergedTargeting } : {}),
         },
       };
