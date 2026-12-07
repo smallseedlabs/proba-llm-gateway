@@ -180,6 +180,30 @@
         }
       },
       "reasoning": "Negative lessons are valuable—they prevent repeated mistakes. Performance delta is clear (0.4% vs 1.2% baseline). Insight is actionable (avoid generic stock, use authentic visuals). Specific enough to guide future creative."
+    },
+    {
+      "id": "reddit-invalid-community-repair",
+      "scenario": "Reddit ad group creation refused because one guessed subreddit was ineligible while others were valid",
+      "sourceRead": {
+        "type": "execution_feedback",
+        "platform": "reddit",
+        "error": "Bad request (targeting.communities: You cannot set invalid communities: {'operations'}.)",
+        "submittedCommunities": ["operations", "sysadmin", "ExperiencedDevs", "smallbusiness", "artificial"]
+      },
+      "noticed": "Reddit Ads rejects an entire ad group if even one subreddit in targeting.communities is invalid or ineligible for ads (here 'operations'), even when the remaining four communities are valid.",
+      "whyItMatters": "A single unverified subreddit guess should not kill an entire campaign launch or leave approved budget idle. Remove the rejected community (and verify replacements via research/search if needed), retry Reddit launch, or reallocate unspent budget to Meta.",
+      "lessonSaved": {
+        "tool": "creative.save_learning",
+        "args": {
+          "title": "Recover Reddit launch when targeting.communities rejects a subreddit",
+          "lesson": "When Reddit returns 'You cannot set invalid communities: {X}', strip the rejected community X from targeting.communities and retry ads.create_campaign with the remaining valid subreddits (or verified alternatives). If no valid Reddit targeting remains, reallocate the unspent goal envelope to the working platform (e.g. Meta) rather than leaving budget idle.",
+          "source": "campaign_result",
+          "sourceRef": "reddit-adgroup-invalid-communities",
+          "platform": "reddit",
+          "tags": ["reddit", "targeting", "communities", "repair", "execution-feedback"]
+        }
+      },
+      "reasoning": "Actionable recovery pattern from a real execution failure: isolates the single rejected subreddit, repairs targeting, and preserves budget utilization."
     }
   ],
   "needFlagging": [
